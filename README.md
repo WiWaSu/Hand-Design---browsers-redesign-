@@ -7,7 +7,7 @@
 **A redesign for Firefox and Chromium browsers on Windows.**<br>
 24 themes, a Studio for every detail, a new tab with clock and wallpapers, notes like in Obsidian, PDF, Markdown, CSV and image editors right in the browser.
 
-[![Firefox](https://img.shields.io/badge/Firefox-3.1.0-ff7139?style=for-the-badge)](firefox/CHANGELOG.md)
+[![Firefox](https://img.shields.io/badge/Firefox-3.3.0-ff7139?style=for-the-badge)](firefox/CHANGELOG.md)
 [![Chromium](https://img.shields.io/badge/Chromium-1.1.0-4285f4?style=for-the-badge)](chrome/CHANGELOG.md)
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-2b7cd3?style=for-the-badge)](#install)
 [![License](https://img.shields.io/badge/license-MIT-2ea44f?style=for-the-badge)](LICENSE)
@@ -28,7 +28,7 @@ The themes, Studio, new tab, notes and file editors are the same code in both. W
 | How it installs | installer puts a script loader into the browser folder and styles into the profile | installer copies an extension; you press "Load unpacked" once |
 | Browser interface | fully restyled: tabs, address bar, menus, animations | tabs and address bar take the theme color; Vivaldi also gets CSS for the whole interface (experimental) |
 | Only here | icon packs for the whole browser, password window, live preview in Studio, a loading line per theme, tab hover previews, screen sharing like in Discord, hiding tabs | search history on the new tab, tab switcher with previews (`Alt+Q`) |
-| Version | [3.1.0](firefox/CHANGELOG.md) | [1.1.0](chrome/CHANGELOG.md), details in [chrome/README.md](chrome/README.md) |
+| Version | [3.3.0](firefox/CHANGELOG.md) | [1.1.0](chrome/CHANGELOG.md), details in [chrome/README.md](chrome/README.md) |
 
 Chrome gives extensions no access to its own icons, saved passwords or loading line, so those parts stay Firefox-only.
 
@@ -256,7 +256,7 @@ Make a widget for the new tab page of a browser with Hand Design. Rules:
    Everything it needs comes from the window.hd object:
    - hd.settings — values of the settings fields; hd.onSettings(fn) — called when they change;
    - await hd.store.get(key), await hd.store.set(key, value) — keep your own data (up to 64 KB);
-   - await hd.fetch(url) — request only to addresses listed in network, returns { ok, status, text, json };
+   - await hd.fetch(url) — request only to addresses listed in network, no redirects (use the final address), at most 30 requests a minute, returns { ok, status, text, json };
    - hd.open(url) — open a link in a new tab;
    - hd.onTheme(fn) — the theme changed (the variables below are already updated).
 4. Take the look from the theme variables, don't set your own colors:
@@ -410,7 +410,7 @@ This is an unofficial project, not connected with Mozilla, Google, Microsoft or 
 | Как ставится | установщик кладёт загрузчик в папку браузера и стили в профиль | установщик копирует расширение, один раз нажать «Загрузить распакованное» |
 | Интерфейс браузера | меняется весь: вкладки, адресная строка, меню, анимации | вкладки и адресная строка в цвет темы; в Vivaldi ещё CSS для всего интерфейса (опытная функция) |
 | Только здесь | паки значков для всего браузера, окно паролей, предпросмотр в Studio, своя полоска загрузки у каждой темы, превью вкладок при наведении, показ экрана как в Discord, скрытие вкладок | история поиска на новой вкладке, вкладки с превью (`Alt+Q`) |
-| Версия | [3.1.0](firefox/CHANGELOG.md) | [1.1.0](chrome/CHANGELOG.md), подробно в [chrome/README.md](chrome/README.md) |
+| Версия | [3.3.0](firefox/CHANGELOG.md) | [1.1.0](chrome/CHANGELOG.md), подробно в [chrome/README.md](chrome/README.md) |
 
 Chrome не даёт расширениям менять свои значки, читать сохранённые пароли и полоску загрузки, поэтому эти части есть только в Firefox. Раньше проект назывался Redesigned Fox, а ещё раньше Floorp Modern.
 
@@ -503,7 +503,7 @@ Studio → Новая вкладка → **Своя новая вкладка с
    Всё нужное даёт объект window.hd:
    - hd.settings — значения полей из settings; hd.onSettings(fn) — когда их поменяли;
    - await hd.store.get(key), await hd.store.set(key, value) — хранить свои данные (до 64 КБ);
-   - await hd.fetch(url) — запрос только к адресам из network, ответ { ok, status, text, json };
+   - await hd.fetch(url) — запрос только к адресам из network, без перенаправлений (указывайте конечный адрес), не больше 30 запросов в минуту, ответ { ok, status, text, json };
    - hd.open(url) — открыть ссылку в новой вкладке;
    - hd.onTheme(fn) — тема сменилась (переменные ниже уже обновлены).
 4. Оформление бери из переменных темы, свои цвета не задавай:

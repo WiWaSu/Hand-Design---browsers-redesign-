@@ -1,12 +1,17 @@
 {
-  "version": "3.1.0",
-  "date": "2026-11-26",
+  "version": "3.3.0",
+  "date": "2026-12-03",
   "zip": "https://github.com/WiWaSu/Hand-Design---browsers-redesign-/releases",
-  "notes": "https://github.com/WiWaSu/Hand-Design---browsers-redesign-/releases/tag/v3.1.0",
+  "notes": "https://github.com/WiWaSu/Hand-Design---browsers-redesign-/releases/tag/v3.3.0",
   "page": "https://github.com/WiWaSu/Hand-Design---browsers-redesign-",
   "chrome": {
     "version": "1.1.0",
     "date": "2026-11-25",
     "url": "https://github.com/WiWaSu/Hand-Design---browsers-redesign-/releases/tag/chromium-v1.1.0"
-  }
+  },
+  "sha256": {
+    "exe": "f1c3e6035c2322f8430da7dd625b7e65bb051c1faeb8305f973fc5d74fd0f6d0",
+    "zip": "cc670f7ced18d0bddbd1c16e52320b958a543659f880ba6b6d0cddd953ed2cf2"
+  },
+  "sig": "HNSQpMghL3g2K8Wv/hpu4Ga1cVMz58MD4R/v23r0WPM/BapHtT2BuqsrI72cq34gfDk7OC70Na0CA5UV7214Cg=="
 }
