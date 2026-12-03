@@ -1,0 +1,8 @@
+<meta name="hd-widget" content='{"name": "Redirect", "size": [260, 140], "network": ["https://mozilla.org"], "settings": []}'>
+<pre id="r">-</pre>
+<script>
+(async () => {
+  const x = await hd.fetch("https://mozilla.org/");
+  document.getElementById("r").textContent = "redirect=" + (x.status ? "followed " + x.status : "blocked");
+})();
+</script>

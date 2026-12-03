@@ -1,0 +1,12 @@
+<meta name="hd-widget" content='{"name": "Open", "size": [260, 180], "network": [], "settings": []}'>
+<button id="go" style="width:200px;height:60px">open</button>
+<pre id="report">-</pre>
+<script>
+const rep = document.getElementById("report");
+hd.open("https://example.com/no-click-1").then(v => { rep.textContent += " noClick1=" + v; });
+document.getElementById("go").addEventListener("click", async () => {
+  const a = await hd.open("https://example.com/clicked");
+  const b = await hd.open("https://example.com/second-same-click");
+  rep.textContent += " click=" + a + " second=" + b;
+});
+</script>

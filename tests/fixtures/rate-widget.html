@@ -1,0 +1,10 @@
+<meta name="hd-widget" content='{"name": "Rate", "size": [260, 140], "network": ["https://example.com"], "settings": []}'>
+<pre id="r">-</pre>
+<script>
+(async () => {
+  const foreign = await hd.fetch("https://example.org/");
+  let ok = 0, limited = 0;
+  for (let i = 0; i < 40; i++) { const x = await hd.fetch("https://example.com/?" + i); if (x.status) ok++; else limited++; }
+  document.getElementById("r").textContent = "ok=" + ok + " limited=" + limited + " foreign=" + (foreign.status ? "open" : "blocked");
+})();
+</script>
