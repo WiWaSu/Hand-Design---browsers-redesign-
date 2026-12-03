@@ -12,7 +12,7 @@
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-2b7cd3?style=for-the-badge)](#install)
 [![License](https://img.shields.io/badge/license-MIT-2ea44f?style=for-the-badge)](LICENSE)
 
-### [Download](https://github.com/WiWaSu/Hand-Design---browsers-redesign-/releases) · [What's new: Firefox](firefox/CHANGELOG.md) · [Chromium](chrome/CHANGELOG.md) · [По-русски](#по-русски)
+### [Download](https://github.com/WiWaSu/Hand-Design---browsers-redesign-/releases) · [What's new: Firefox](firefox/CHANGELOG.md) · [Chromium](chrome/CHANGELOG.md) · [Discord](https://discord.com/users/1466060417817116903) · [По-русски](#по-русски)
 
 </div>
 
@@ -381,6 +381,10 @@ sh tools/build.sh                                 # release zip
 
 </details>
 
+## Contact
+
+Questions, bugs and ideas: write to the author on [Discord](https://discord.com/users/1466060417817116903) or open an [issue](https://github.com/WiWaSu/Hand-Design---browsers-redesign-/issues) on GitHub.
+
 ## License
 
 [MIT](LICENSE). The notes editor is built on [CodeMirror 6](https://codemirror.net) and Lezer (MIT); its source and build script are in `firefox/tools/notes-editor`.
@@ -567,5 +571,9 @@ Studio → Новая вкладка → **Своя новая вкладка с
 4. Только для Edge, Opera и Яндекса: ещё раз «Загрузить распакованное», папка `frame`. В Chrome, Brave и Chromium вкладки и адресная строка красятся сами.
 
 Chrome не даёт программам ставить расширения в обход магазина, поэтому шаги 3 и 4 делаются руками, один раз. Обновление: запустите новый установщик и нажмите ⟳ на карточке Hand Design. Подробно в [chrome/README.md](chrome/README.md).
+
+### Связь
+
+Вопросы, ошибки и идеи: пишите автору в [Discord](https://discord.com/users/1466060417817116903) или заведите [issue](https://github.com/WiWaSu/Hand-Design---browsers-redesign-/issues) на GitHub.
 
 Неофициальный проект, с Mozilla, Google, Microsoft и создателями других браузеров не связан. Используйте на свой страх и риск. Лицензия MIT.
