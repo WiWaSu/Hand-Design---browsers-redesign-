@@ -34,7 +34,7 @@ if not exist "%WORK%\payload.zip" (echo Не получилось упакова
 
 echo Собираю %OUT% ...
 if exist "%OUT%" del /q "%OUT%"
-"%CSC%" /nologo /target:winexe /optimize+ /out:"%OUT%" /win32icon:"tools\hand-design.ico" ^
+"%CSC%" /nologo /target:winexe /optimize+ /out:"%OUT%" /win32icon:"tools\hand-design.ico" /win32manifest:"tools\setup-exe.manifest" ^
   /resource:"%WORK%\payload.zip",payload.zip ^
   /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Windows.Forms.dll ^
   "tools\setup-exe.cs" "%WORK%\Version.cs"

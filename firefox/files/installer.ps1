@@ -41,7 +41,7 @@ $ErrorActionPreference = "Stop"
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 
 # версия установщика (меняется вместе с файлом VERSION и CHANGELOG.md)
-$Version = "3.1.0"
+$Version = "3.3.0"
 $Here = $PSScriptRoot
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 # ---------------------------------------------------------------- языки
@@ -500,31 +500,89 @@ function Close-Browser($key) {
 }
 
 # ================================================================ установка / удаление
-# ---------------------------------------------------------------- файлы .md, .csv, .pdf
+# ---------------------------------------------------------------- типы файлов и их значки
 # Windows не даёт программе назначить себя «по умолчанию» — только добавить себя в «Открыть с помощью»
 # и в «Приложения по умолчанию». Сам выбор человек делает в Параметрах.
 $FileTypes = [ordered]@{
   ".md" = "HandDesign.md"; ".markdown" = "HandDesign.md"
   ".csv" = "HandDesign.csv"; ".tsv" = "HandDesign.csv"
   ".pdf" = "HandDesign.pdf"
+  ".html" = "HandDesign.html"; ".htm" = "HandDesign.html"
+  ".svg" = "HandDesign.svg"
+  ".png" = "HandDesign.image"; ".jpg" = "HandDesign.image"; ".jpeg" = "HandDesign.image"; ".gif" = "HandDesign.image"; ".webp" = "HandDesign.image"; ".avif" = "HandDesign.image"
+  ".txt" = "HandDesign.txt"; ".json" = "HandDesign.json"
 }
-$FileTypeNames = @{ "HandDesign.md" = "Markdown"; "HandDesign.csv" = "CSV"; "HandDesign.pdf" = "PDF" }
+# имя типа в «Открыть с помощью» и файл значка из file-icons
+$FileTypeInfo = [ordered]@{
+  "HandDesign.md" = @("Markdown", "Markdown", "md"); "HandDesign.csv" = @("CSV", "CSV", "csv"); "HandDesign.pdf" = @("PDF", "PDF", "pdf")
+  "HandDesign.html" = @("HTML", "HTML", "html"); "HandDesign.svg" = @("SVG", "SVG", "svg"); "HandDesign.image" = @("Картинка", "Image", "image")
+  "HandDesign.txt" = @("Текст", "Text", "txt"); "HandDesign.json" = @("JSON", "JSON", "json")
+}
+$FileIconDir = Join-Path $UserAppData "Hand Design\file-icons"
+# типы HTML и PDF самих браузеров (FirefoxHTML-<хэш установки>): им ставим наши значки поверх, старые храним для удаления
+$BrowserTypeRe = '^(Firefox|Floorp|LibreWolf|Waterfox|Zen|Mercury)(HTML|PDF)-[0-9A-F]{16}$'
 $script:FilesRegistered = $false
+
+function Update-ExplorerIcons {
+  try {
+    if (-not ("HD.Shell" -as [type])) {
+      Add-Type -Namespace HD -Name Shell -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint f, IntPtr a, IntPtr b);'
+    }
+    [HD.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+  } catch {}
+}
+
+function Set-BrowserTypeIcons {
+  $classes = Join-Path $RegRoot "Classes"
+  $backup = Join-Path $RegRoot "HandDesign\IconBackup"
+  New-Item -Path $backup -Force | Out-Null
+  $names = @("HKLM:\SOFTWARE\Classes", "HKCU:\Software\Classes") | ForEach-Object { Get-ChildItem $_ -Name -ErrorAction SilentlyContinue } |
+    Where-Object { $_ -match $BrowserTypeRe } | Sort-Object -Unique
+  foreach ($name in $names) {
+    $ico = Join-Path $FileIconDir $(if ($name -match "PDF-") { "pdf.ico" } else { "html.ico" })
+    $key = Join-Path $classes $name
+    $icon = Join-Path $key "DefaultIcon"
+    if ($null -eq (Get-ItemProperty -Path $backup -Name $name -ErrorAction SilentlyContinue)) {
+      # <new> — ключа у нас не было, <none> — не было значка; иначе — прежнее значение
+      $old = $(if (-not (Test-Path $key)) { "<new>" } elseif (-not (Test-Path $icon)) { "<none>" } else { [string](Get-Item $icon).GetValue("") })
+      New-ItemProperty -Path $backup -Name $name -Value $old -PropertyType String -Force | Out-Null
+    }
+    New-Item -Path $icon -Force | Out-Null
+    Set-Item -Path $icon -Value ('"{0}",0' -f $ico)
+  }
+}
+
+function Restore-BrowserTypeIcons {
+  $classes = Join-Path $RegRoot "Classes"
+  $backup = Join-Path $RegRoot "HandDesign\IconBackup"
+  $saved = Get-Item -Path $backup -ErrorAction SilentlyContinue
+  if (-not $saved) { return }
+  foreach ($name in $saved.GetValueNames()) {
+    $old = [string]$saved.GetValue($name)
+    $key = Join-Path $classes $name
+    if ($old -eq "<new>") { Remove-Item -Path $key -Recurse -Force -ErrorAction SilentlyContinue }
+    elseif ($old -eq "<none>") { Remove-Item -Path (Join-Path $key "DefaultIcon") -Recurse -Force -ErrorAction SilentlyContinue }
+    else { Set-Item -Path (Join-Path $key "DefaultIcon") -Value $old -ErrorAction SilentlyContinue }
+  }
+}
 
 function Set-FileTypes($exe, $browserName) {
   $classes = Join-Path $RegRoot "Classes"
-  foreach ($id in $FileTypeNames.Keys) {
+  New-Item -ItemType Directory -Force $FileIconDir | Out-Null
+  Copy-Item (Join-Path $Here "file-icons\*.ico") $FileIconDir -Force
+  foreach ($id in $FileTypeInfo.Keys) {
+    $info = $FileTypeInfo[$id]
     $key = Join-Path $classes $id
     New-Item -Path (Join-Path $key "shell\open\command") -Force | Out-Null
     New-Item -Path (Join-Path $key "DefaultIcon") -Force | Out-Null
-    Set-Item -Path $key -Value ("{0} ({1})" -f $FileTypeNames[$id], $browserName)
-    Set-Item -Path (Join-Path $key "DefaultIcon") -Value ('"{0}",0' -f $exe)
+    Set-Item -Path $key -Value ("{0} ({1})" -f (T $info[0] $info[1]), $browserName)
+    Set-Item -Path (Join-Path $key "DefaultIcon") -Value ('"{0}",0' -f (Join-Path $FileIconDir "$($info[2]).ico"))
     Set-Item -Path (Join-Path $key "shell\open\command") -Value ('"{0}" "%1"' -f $exe)
   }
   $caps = Join-Path $RegRoot "HandDesign\Capabilities"
   New-Item -Path (Join-Path $caps "FileAssociations") -Force | Out-Null
   New-ItemProperty -Path $caps -Name "ApplicationName" -Value ("Hand Design ({0})" -f $browserName) -PropertyType String -Force | Out-Null
-  New-ItemProperty -Path $caps -Name "ApplicationDescription" -Value (T "Markdown, таблицы CSV и PDF в браузере" "Markdown, CSV tables and PDF in the browser") -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $caps -Name "ApplicationDescription" -Value (T "Markdown, CSV, PDF, HTML, SVG, картинки, текст и JSON в браузере" "Markdown, CSV, PDF, HTML, SVG, images, text and JSON in the browser") -PropertyType String -Force | Out-Null
   foreach ($ext in $FileTypes.Keys) {
     $owp = Join-Path $classes "$ext\OpenWithProgids"
     New-Item -Path $owp -Force | Out-Null
@@ -534,12 +592,15 @@ function Set-FileTypes($exe, $browserName) {
   $reg = Join-Path $RegRoot "RegisteredApplications"
   New-Item -Path $reg -Force | Out-Null
   New-ItemProperty -Path $reg -Name "Hand Design" -Value "Software\HandDesign\Capabilities" -PropertyType String -Force | Out-Null
+  Set-BrowserTypeIcons
+  Update-ExplorerIcons
   $script:FilesRegistered = $true
 }
 
 function Remove-FileTypes {
   $classes = Join-Path $RegRoot "Classes"
-  foreach ($id in $FileTypeNames.Keys) {
+  Restore-BrowserTypeIcons
+  foreach ($id in $FileTypeInfo.Keys) {
     Remove-Item -Path (Join-Path $classes $id) -Recurse -Force -ErrorAction SilentlyContinue
   }
   foreach ($ext in $FileTypes.Keys) {
@@ -547,6 +608,10 @@ function Remove-FileTypes {
   }
   Remove-Item -Path (Join-Path $RegRoot "HandDesign") -Recurse -Force -ErrorAction SilentlyContinue
   Remove-ItemProperty -Path (Join-Path $RegRoot "RegisteredApplications") -Name "Hand Design" -Force -ErrorAction SilentlyContinue
+  Remove-Item -Path $FileIconDir -Recurse -Force -ErrorAction SilentlyContinue
+  $parent = Split-Path $FileIconDir -Parent
+  if ((Test-Path $parent) -and -not (Get-ChildItem $parent -Force)) { Remove-Item $parent -Force -ErrorAction SilentlyContinue }
+  Update-ExplorerIcons
   $script:FilesRegistered = $false
 }
 
@@ -680,7 +745,7 @@ function Invoke-Modern($action, $keys, $o) {
     if ($install -and $first -and $files -ne $false) {
       Set-FileTypes (Join-Path $found[$first] $Browsers[$first].Exe) $Browsers[$first].Name
       Say ""
-      Say ((T "Файлы .md, .csv и .pdf: {0} есть в «Открыть с помощью». Сделать его программой по умолчанию — Параметры → Приложения → Приложения по умолчанию → Hand Design." "Files .md, .csv and .pdf: {0} is in “Open with”. To make it the default, go to Settings → Apps → Default apps → Hand Design.") -f $Browsers[$first].Name) Green
+      Say ((T "Markdown, CSV, PDF, HTML, SVG, картинки, TXT и JSON: {0} есть в «Открыть с помощью», у файлов свои значки. Сделать его программой по умолчанию — Параметры → Приложения → Приложения по умолчанию → Hand Design." "Markdown, CSV, PDF, HTML, SVG, images, TXT and JSON: {0} is in “Open with”, and the files get their own icons. To make it the default, go to Settings → Apps → Default apps → Hand Design.") -f $Browsers[$first].Name) Green
     } else {
       Remove-FileTypes
     }
@@ -1297,7 +1362,7 @@ public static extern int DwmSetWindowAttribute(System.IntPtr hwnd, int attr, ref
   (& $get "UninstallBtn").Content = T "Удалить оформление" "Remove theme"
   (& $get "DoneBtn").Content = T "Закрыть" "Close"
   (& $get "DoneLogBtn").Content = T "Показать подробности" "Show details"
-  (& $get "DoneFilesBtn").Content = T "Открывать .md, .csv и .pdf этим браузером…" "Open .md, .csv and .pdf with this browser…"
+  (& $get "DoneFilesBtn").Content = T "Открывать файлы этим браузером…" "Open files with this browser…"
 
   # ---------- акцент ----------
   $currentAccent = {
@@ -1480,7 +1545,7 @@ public static extern int DwmSetWindowAttribute(System.IntPtr hwnd, int attr, ref
     @("Clock",     (T "Часы на новой вкладке" "New tab clock"),   (T "Большие часы и дата на стартовой странице" "Big clock and date on the start page")),
     @("Wallpaper", (T "Живые обои" "Animated wallpaper"),         (T "Медленное движение фона новой вкладки" "Slow motion of the new tab background")),
     @("Notes",     (T "Заметки" "Notes"),                       (T "Свой блокнот: Alt+Shift+N или меню ☰, заметки — файлы .md в выбранной папке" "Notebook: Alt+Shift+N or the ☰ menu, notes are .md files in a folder you pick")),
-    @("Files",     (T "Открывать файлы в браузере" "Open files in the browser"), (T "Браузер появится в «Открыть с помощью» для .md, .csv и .pdf" "The browser shows up in “Open with” for .md, .csv and .pdf")),
+    @("Files",     (T "Открывать файлы в браузере" "Open files in the browser"), (T "Браузер появится в «Открыть с помощью» для Markdown, CSV, PDF, HTML, SVG, картинок, TXT и JSON, у файлов будут свои значки" "The browser shows up in “Open with” for Markdown, CSV, PDF, HTML, SVG, images, TXT and JSON, and the files get their own icons")),
     @("Pdf",       (T "Новый просмотрщик PDF" "New PDF viewer"),  (T "Панель, темы страниц, рисование как в Edge, своя палитра" "Toolbar, page themes, Edge-style ink, own palette"))
   )
   $first = $true
@@ -1648,12 +1713,21 @@ if (-not $SkipAdmin -and -not (Test-Admin)) {
   if ($Gui) { $argList = @("-STA", "-WindowStyle", "Hidden") + $argList + @("-Gui") }
   else { Write-Host (T "Нужны права администратора (чтобы положить загрузчик в папку браузера). Сейчас Windows спросит разрешение..." "Administrator rights are needed. Windows will ask now...") -ForegroundColor Yellow }
   try {
-    $p = Start-Process powershell -Verb RunAs -ArgumentList $argList -Wait -PassThru
+    $p = Start-Process (Join-Path $PSHOME "powershell.exe") -Verb RunAs -ArgumentList $argList -Wait -PassThru
     exit $p.ExitCode
   } catch {
     Write-Host (T "Без прав администратора установить не получится." "Cannot continue without administrator rights.") -ForegroundColor Red
     exit 1
   }
+}
+
+# exe распаковал установщик в Program Files\Hand Design\Setup: после закрытия окна убираем эту копию
+function Remove-SetupCopy {
+  $setup = Join-Path $env:ProgramFiles "Hand Design\Setup"
+  if ((Split-Path $Here -Parent) -ne $setup) { return }
+  $cmd = Join-Path $env:SystemRoot "System32\cmd.exe"
+  $ping = Join-Path $env:SystemRoot "System32\ping.exe"
+  Start-Process $cmd -ArgumentList "/c `"$ping`" -n 3 127.0.0.1 >nul & rmdir /s /q `"$setup`" & rmdir `"$(Split-Path $setup -Parent)`"" -WindowStyle Hidden -WorkingDirectory $env:SystemRoot
 }
 
 if ($Gui) {
@@ -1667,8 +1741,10 @@ if ($Gui) {
       Add-Type -AssemblyName System.Windows.Forms
       [System.Windows.Forms.MessageBox]::Show((T "Окно установщика не открылось. Запустите install.cmd — он сделает то же самое в консоли.`n`n" "The setup window failed to open. Run install.cmd instead.`n`n") + $_.Exception.Message, "Hand Design") | Out-Null
     } catch {}
+    Remove-SetupCopy
     exit 1
   }
+  Remove-SetupCopy
   exit 0
 }
 

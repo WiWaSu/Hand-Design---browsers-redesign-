@@ -568,6 +568,14 @@ export class FloorpPdfTweaksParent extends JSWindowActorParent {
       return null;
     }
     const file = PathUtils.join(dir, "fm-wallpaper.img");
+    // своя новая вкладка живёт в процессе для сайтов, а туда Firefox не передаёт строковые настройки
+    if (msg.name === "PdfTweaks:wall-state") {
+      return {
+        id: Services.prefs.getStringPref("floorp.modern.wallpaper", "theme"),
+        dim: Services.prefs.getIntPref("floorp.modern.wallpaper.dim", 15),
+        rev: Services.prefs.getIntPref("floorp.modern.wallpaper.rev", 0),
+      };
+    }
     if (msg.name === "PdfTweaks:wall-get") {
       try {
         const bytes = await IOUtils.read(file);
@@ -1316,6 +1324,16 @@ export class FloorpPdfTweaksParent extends JSWindowActorParent {
   }
 
   receiveMessage(msg) {
+    if (msg.name === "PdfTweaks:image") {
+      // адрес должен совпадать с адресом самой вкладки: чужая страница так ничего не откроет
+      const url = String(msg.data?.url || "");
+      const doc = this.manager.documentURI;
+      const browser = this.browsingContext.top?.embedderElement;
+      if (doc?.schemeIs("file") && doc.spec === url && EDIT_IMG_RE.test(doc.QueryInterface(Ci.nsIFileURL).file.path) && browser && imageEditorEnabled()) {
+        openImage(browser, doc.QueryInterface(Ci.nsIFileURL).file.path);
+      }
+      return null;
+    }
     if (msg.name === "PdfTweaks:opened") {
       // открыт PDF с диска — в список «Документов»; адрес должен совпадать с адресом самой вкладки
       const url = String(msg.data?.url || "");
@@ -1412,7 +1430,7 @@ export class FloorpPdfTweaksParent extends JSWindowActorParent {
       }
       return null;
     }
-    if (msg.name === "PdfTweaks:wall-get" || msg.name === "PdfTweaks:wall-set") {
+    if (msg.name === "PdfTweaks:wall-get" || msg.name === "PdfTweaks:wall-set" || msg.name === "PdfTweaks:wall-state") {
       return this.#wallpaper(msg);
     }
     if (msg.name === "PdfTweaks:dom") {

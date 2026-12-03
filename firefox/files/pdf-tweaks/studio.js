@@ -15,7 +15,7 @@ const mk = (tag, cls, text) => {
   return e;
 };
 // значения по умолчанию для переключателей (null = как в теме)
-const BOOL_DEFAULT = { ownNewtab: false, sidePanelButton: false, ctrlTabPreview: false, square: false, pdfAutoParams: false, pdfInkSelect: false, notesSpell: false, notesToolbar: false, notesCompact: false, imgEditor: false, notesMarks: false };
+const BOOL_DEFAULT = { perf: false, ownNewtab: false, sidePanelButton: false, ctrlTabPreview: false, square: false, pdfAutoParams: false, pdfInkSelect: false, notesSpell: false, notesToolbar: false, notesCompact: false, imgEditor: false, notesMarks: false };
 
 let cfg = {};
 let connected = false;
@@ -833,9 +833,15 @@ if (direct) {
         const notes = mk("a", "", tr("Что нового"));
         notes.href = res.latest.notes;
         notes.target = "_blank";
+        // качаем сами и сохраняем, только если файл совпал с подписанной контрольной суммой
         const zip = mk("a", "", tr("Скачать"));
-        zip.href = res.latest.zip;
-        zip.target = "_blank";
+        zip.href = "#";
+        zip.addEventListener("click", async e => {
+          e.preventDefault();
+          zip.textContent = tr("Скачиваю и проверяю…");
+          const d = await up.download(window);
+          zip.textContent = d.ok ? tr("Скачано и проверено: ") + d.path : tr("Не скачано: ") + tr(String(d.error));
+        });
         hint.append(notes, " · ", zip);
       } else {
         hint.textContent = tr("У вас последняя версия — ") + up.APP_VERSION;

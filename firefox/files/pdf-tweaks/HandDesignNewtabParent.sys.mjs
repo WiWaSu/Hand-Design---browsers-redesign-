@@ -9,13 +9,21 @@ export const WIDGETS_PREF = "floorp.modern.widgets";
 const MAX_STATE = 400 * 1024;
 const MAX_BODY = 2 * 1024 * 1024;
 
-import { setTimeout, clearTimeout } from "resource://gre/modules/Timer.sys.mjs";
+import { setTimeout, clearTimeout, setInterval, clearInterval } from "resource://gre/modules/Timer.sys.mjs";
 
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
   NewTabUtils: "resource://gre/modules/NewTabUtils.sys.mjs",
   PlacesUtils: "resource://gre/modules/PlacesUtils.sys.mjs",
-  SessionStore: "resource:///modules/sessionstore/SessionStore.sys.mjs",
+});
+// Firefox 160 перенёс SessionStore в moz-src, старые версии держат его в resource:///modules
+ChromeUtils.defineLazyGetter(lazy, "SessionStore", () => {
+  for (const u of ["moz-src:///browser/components/sessionstore/SessionStore.sys.mjs", "resource:///modules/sessionstore/SessionStore.sys.mjs"]) {
+    try {
+      return ChromeUtils.importESModule(u).SessionStore;
+    } catch {}
+  }
+  return null;
 });
 
 export function readState() {
@@ -38,16 +46,34 @@ async function cached(key, ttl, fn) {
   return v;
 }
 
-async function getText(url, maxBytes = MAX_BODY) {
+// ответ читается по частям и обрывается на лимите; bytes — сколько байт пришло на самом деле
+async function getText(url, maxBytes = MAX_BODY, { redirect = "follow" } = {}) {
   let timer;
   const late = new Promise((res, rej) => (timer = setTimeout(() => rej(new Error("timeout")), 12000)));
   try {
-    const r = await Promise.race([fetch(url, { credentials: "omit", cache: "no-store" }), late]);
-    const buf = await Promise.race([r.arrayBuffer(), late]);
-    if (buf.byteLength > maxBytes) {
-      return { ok: false, status: 413, text: "" };
+    const r = await Promise.race([fetch(url, { credentials: "omit", cache: "no-store", redirect }), late]);
+    const reader = r.body.getReader();
+    const parts = [];
+    let bytes = 0;
+    for (;;) {
+      const { done, value } = await Promise.race([reader.read(), late]);
+      if (done) {
+        break;
+      }
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        reader.cancel().catch(() => {});
+        return { ok: false, status: 413, text: "", bytes };
+      }
+      parts.push(value);
     }
-    return { ok: r.ok, status: r.status, text: new TextDecoder().decode(buf), type: r.headers.get("content-type") || "" };
+    const buf = new Uint8Array(bytes);
+    let at = 0;
+    for (const p of parts) {
+      buf.set(p, at);
+      at += p.byteLength;
+    }
+    return { ok: r.ok, status: r.status, text: new TextDecoder().decode(buf), type: r.headers.get("content-type") || "", bytes };
   } finally {
     clearTimeout(timer);
   }
@@ -140,16 +166,114 @@ async function customFetch(o) {
   })) {
     return { ok: false, status: 0, text: "", error: "not allowed" };
   }
+  // не больше 30 запросов и 5 МБ в минуту на виджет: свой виджет не должен долбить сервер в цикле
+  const now = Date.now();
+  const use = fetchUse.get(id) || { from: now, n: 0, bytes: 0 };
+  if (now - use.from > 60e3) {
+    Object.assign(use, { from: now, n: 0, bytes: 0 });
+  }
+  if (use.n >= 30 || use.bytes >= 5 * 1024 * 1024) {
+    return { ok: false, status: 0, text: "", error: "rate limit" };
+  }
+  use.n++;
+  fetchUse.set(id, use);
+  // перенаправления запрещены: иначе через открытый редирект на своём сервере виджет ушёл бы на любой адрес
   try {
-    return await getText(url, 1024 * 1024);
+    const r = await getText(url, 1024 * 1024, { redirect: "error" });
+    use.bytes += r.bytes || 0;
+    return { ok: r.ok, status: r.status, text: r.text, type: r.type };
   } catch (e) {
     return { ok: false, status: 0, text: "", error: String(e) };
   }
 }
+const fetchUse = new Map();
+
+/* Свои виджеты: preconnect и предварительный поиск DNS обходят CSP и выдают имя сервера через DNS,
+   в том числе из вложенной рамки. Пока открыта страница со своими виджетами, оба выключены во всём браузере:
+   значением по умолчанию, в профиль оно не пишется. Если вы меняли эти настройки сами, они не трогаются. */
+const GUARD = [["network.preconnect", false], ["network.dns.disablePrefetch", true]];
+const guarded = new Set();
+let guardTimer = null;
+const setGuard = on => {
+  for (const [name, value] of GUARD) {
+    if (!Services.prefs.prefHasUserValue(name)) {
+      Services.prefs.getDefaultBranch("").setBoolPref(name, on ? value : !value);
+    }
+  }
+};
+function netGuard(manager) {
+  guarded.add(manager);
+  setGuard(true);
+  guardTimer ??= setInterval(() => {
+    for (const m of guarded) {
+      if (m.isClosed || !m.browsingContext || m.browsingContext.currentWindowGlobal !== m) {
+        guarded.delete(m);
+      }
+    }
+    if (!guarded.size) {
+      setGuard(false);
+      clearInterval(guardTimer);
+      guardTimer = null;
+    }
+  }, 5000);
+}
+
+/* Сеть своих виджетов на уровне браузера: запрос из рамки виджета (и из рамок внутри неё) уходит,
+   только если его адрес объявил какой-нибудь свой виджет. Это страховка поверх CSP: браузер иногда
+   начинает загрузку раньше, чем применит правила рамки (например, предзагрузка картинок из srcset). */
+// других рамок, кроме своих виджетов, на новой вкладке Hand Design нет; документ рамки может быть ещё about:blank
+function fromWidget(bc) {
+  for (let b = bc; b?.parent; b = b.parent) {
+    if (b.parent.currentWindowGlobal?.documentURI?.spec === NEWTAB_URL) {
+      return true;
+    }
+  }
+  return false;
+}
+function declaredOrigins() {
+  const out = new Set();
+  for (const it of readState().items || []) {
+    if (it?.type !== "custom" || !Array.isArray(it.o?.network)) {
+      continue;
+    }
+    for (const u of it.o.network) {
+      try {
+        const x = new URL(u);
+        if (x.protocol === "https:") {
+          out.add(x.origin);
+        }
+      } catch {}
+    }
+  }
+  return out;
+}
+const widgetFirewall = {
+  observe(subject) {
+    try {
+      const ch = subject.QueryInterface(Ci.nsIHttpChannel);
+      const bc = ch.loadInfo?.browsingContext;
+      if (!bc || !fromWidget(bc)) {
+        return;
+      }
+      if (!declaredOrigins().has(ch.URI.prePath)) {
+        ch.cancel(Cr.NS_ERROR_ABORT);
+      }
+    } catch {}
+  },
+};
+Services.obs.addObserver(widgetFirewall, "http-on-opening-request");
+Services.obs.addObserver(widgetFirewall, "http-on-modify-request");
 
 /* свои виджеты и картинки — файлами в профиле: <профиль>\hd-widgets */
 const widgetDir = () => PathUtils.join(PathUtils.profileDir, "hd-widgets");
 const safeId = id => (/^[a-z0-9-]{4,40}$/.test(String(id)) ? String(id) : null);
+const sha256 = text => {
+  const h = Cc["@mozilla.org/security/hash;1"].createInstance(Ci.nsICryptoHash);
+  h.init(Ci.nsICryptoHash.SHA256);
+  const b = new TextEncoder().encode(text);
+  h.update(b, b.length);
+  return [...h.finish(false)].map(c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+};
 
 async function sites() {
   let links = [];
@@ -483,6 +607,9 @@ export async function handleNewtab(actor, op, data, helpers) {
         return await rss(data);
       case "fetch":
         return await customFetch(data);
+      case "net-guard":
+        netGuard(actor.manager);
+        return true;
       case "open":
         return openUrl(data.url, !!data.bg);
       case "closed":
@@ -543,6 +670,7 @@ export async function handleNewtab(actor, op, data, helpers) {
             return { ok: false, error: "too big" };
           }
           await IOUtils.writeUTF8(path, text);
+          return { ok: true, hash: sha256(text) };
         } else {
           const bytes = Uint8Array.fromBase64(String(data.b64 || ""));
           if (bytes.length > 15 * 1024 * 1024) {
@@ -563,7 +691,8 @@ export async function handleNewtab(actor, op, data, helpers) {
           return null;
         }
         if (kind === "html") {
-          return { text: await IOUtils.readUTF8(path) };
+          const text = await IOUtils.readUTF8(path);
+          return { text, hash: sha256(text) };
         }
         const mime = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", gif: "image/gif" }[kind];
         return { url: `data:${mime};base64,${(await IOUtils.read(path)).toBase64()}` };

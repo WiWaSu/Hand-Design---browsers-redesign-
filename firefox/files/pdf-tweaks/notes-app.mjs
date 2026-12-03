@@ -187,6 +187,19 @@ function openNote(rel, text, mtime) {
   };
 
   n.dirty = () => n.editor.text !== n.saved;
+  // копия несохранённого текста: переживёт падение браузера и недоступную папку
+  const draftKey = () => "hd-notes-draft:" + n.rel;
+  let draftTimer = 0;
+  const keepDraft = () => {
+    window.clearTimeout(draftTimer);
+    draftTimer = window.setTimeout(() => n.dirty() && store(draftKey(), JSON.stringify({ text: n.editor.text, t: Date.now() })), 400);
+  };
+  const dropDraft = () => {
+    window.clearTimeout(draftTimer);
+    try {
+      localStorage.removeItem(draftKey());
+    } catch {}
+  };
   n.save = async (force = false) => {
     window.clearTimeout(n.timer);
     if (n.busy || !n.dirty()) return;
@@ -198,6 +211,8 @@ function openNote(rel, text, mtime) {
     if (r?.ok) {
       n.saved = value;
       n.mtime = r.mtime;
+      n.retry = 0;
+      if (!n.dirty()) dropDraft();
       setState(t("Сохранено"));
       refresh();
       if (n.dirty()) schedule();
@@ -205,7 +220,11 @@ function openNote(rel, text, mtime) {
       setState("");
       ask(t("Файл на диске изменился после открытия."), t("Перезаписать"), () => n.save(true), t("Загрузить с диска"), reload);
     } else {
-      setState(t("Не удалось сохранить: {0}", r?.error || "?"), "error");
+      // папка недоступна или файл занят: текст в черновике, пробуем снова через 5, 10, 20… секунд
+      setState(t("Не удалось сохранить: {0}. Текст сохранён в черновике, пробую ещё раз.", r?.error || "?"), "error");
+      n.retry = Math.min((n.retry || 0) + 1, 6);
+      window.clearTimeout(n.timer);
+      n.timer = window.setTimeout(() => note === n && n.save(), 2500 * 2 ** n.retry);
     }
   };
   const schedule = () => {
@@ -215,6 +234,7 @@ function openNote(rel, text, mtime) {
   const reload = async () => {
     const r = await api("read", { rel: n.rel });
     if (!r?.ok) return;
+    dropDraft();
     n.saved = r.text;
     n.mtime = r.mtime;
     n.editor.setText(r.text);
@@ -243,6 +263,7 @@ function openNote(rel, text, mtime) {
       showCount();
       if (n.dirty()) {
         setState(t("Есть несохранённые изменения"));
+        keepDraft();
         schedule();
       }
     },
@@ -290,6 +311,21 @@ function openNote(rel, text, mtime) {
   n.editor.setNotes(allNotes.map(it => it.name));
   showCount();
   mentions(n);
+  // остался черновик новее файла: браузер закрылся раньше, чем текст записался
+  let draft = null;
+  try {
+    draft = JSON.parse(store(draftKey()) || "null");
+  } catch {}
+  if (draft?.text != null && draft.text !== text && (!mtime || draft.t > mtime)) {
+    const at = new Date(draft.t).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    ask(t("Есть несохранённая версия этой заметки от {0}.", at), t("Восстановить"), () => {
+      n.editor.setText(draft.text);
+      showCount();
+      schedule();
+    }, t("Оставить как на диске"), dropDraft);
+  } else if (draft) {
+    dropDraft();
+  }
   return n;
 }
 

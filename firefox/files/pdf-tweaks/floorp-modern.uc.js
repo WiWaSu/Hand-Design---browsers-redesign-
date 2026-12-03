@@ -364,6 +364,37 @@
       win.removeEventListener("ViewShown", onShown, true);
     });
   });
+  safe("ctrl tab icons", () => {
+    // значки в окне Ctrl+Tab: вкладка отдаёт копию в 16 пикселей, а показывают её вдвое крупнее — перерисовываем под размер
+    const sharpen = img => {
+      const src = img.getAttribute("src") || "";
+      if (!src.startsWith("moz-remote-image:")) {
+        return;
+      }
+      const px = String(Math.ceil(Math.max(img.getBoundingClientRect().width, 32) * win.devicePixelRatio));
+      const u = new URL(src);
+      if (u.searchParams.get("width") === px) {
+        return;
+      }
+      u.searchParams.set("width", px);
+      u.searchParams.set("height", px);
+      img.setAttribute("src", u.href);
+    };
+    let mo = null;
+    const onShow = e => {
+      if (e.target.id !== "ctrlTab-panel") {
+        return;
+      }
+      e.target.querySelectorAll(".ctrlTab-favicon[src]").forEach(sharpen);
+      if (!mo) {
+        mo = new win.MutationObserver(list => list.forEach(m => m.target.classList?.contains("ctrlTab-favicon") && sharpen(m.target)));
+        mo.observe(e.target, { subtree: true, attributes: true, attributeFilter: ["src"] });
+        onUnload.push(() => mo.disconnect());
+      }
+    };
+    win.addEventListener("popupshown", onShow, true);
+    onUnload.push(() => win.removeEventListener("popupshown", onShow, true));
+  });
   safe("tab preview", () => {
     // в превью вкладки вместо «handdesign» и «fmstudio»: у новой вкладки адреса нет, у остальных — «Hand Design»
     const tabs = win.gBrowser?.tabContainer;
@@ -391,6 +422,24 @@
       return r;
     };
     patch();
+  });
+  safe("vpn site toggle", () => {
+    // Firefox 161 заменил переключатель «VPN для этого сайта» правилами для сайтов; возвращаем переключатель
+    const PREF = "browser.ipProtection.features.siteInclusions";
+    const ORIG = "floorp.modern.vpnSiteToggle.orig";
+    const def = Services.prefs.getDefaultBranch("");
+    if (Services.prefs.getPrefType(PREF) !== Services.prefs.PREF_BOOL) {
+      return;
+    }
+    if (def.getPrefType(ORIG) === def.PREF_INVALID) {
+      def.setBoolPref(ORIG, def.getBoolPref(PREF, false));
+    }
+    const studio = ChromeUtils.importESModule("resource://pdftweaks/FloorpModernStudio.sys.mjs");
+    const apply = () => def.setBoolPref(PREF, studio.readConfig().vpnSiteToggle === false && def.getBoolPref(ORIG));
+    apply();
+    const obs = { observe: apply };
+    Services.prefs.addObserver("floorp.modern.studio", obs);
+    onUnload.push(() => Services.prefs.removeObserver("floorp.modern.studio", obs));
   });
   safe("own newtab", () => {
     // своя новая вкладка Hand Design: включается в Studio → Новая вкладка
@@ -437,9 +486,28 @@
       win.removeEventListener("popupshowing", fixPreview, true);
     });
     const studio = ChromeUtils.importESModule("resource://pdftweaks/FloorpModernStudio.sys.mjs");
-    const HD = /^(resource:\/\/handdesign\/(?!newtab\.html|panel\.html)|chrome:\/\/fmstudio\/content\/studio\.html)/;
+    // страницы Hand Design, а также Markdown и PDF с диска
+    const HD = /^(resource:\/\/handdesign\/(?!newtab\.html|panel\.html)|chrome:\/\/fmstudio\/content\/studio\.html|file:\/\/\/[^?#]*\.(md|markdown|mdown|mkd|mkdn|pdf)([?#]|$))/i;
     const PREFIX = "hand-design";
-    const isHd = tab => HD.test(tab.linkedBrowser?.currentURI?.spec || "") || HD.test(tab.linkedBrowser?.userTypedValue || "");
+    // Firefox 160 перенёс SessionStore в moz-src, старые версии держат его в resource:///modules
+    const SS = (() => {
+      for (const u of ["moz-src:///browser/components/sessionstore/SessionStore.sys.mjs", "resource:///modules/sessionstore/SessionStore.sys.mjs"]) {
+        try {
+          return ChromeUtils.importESModule(u).SessionStore;
+        } catch {}
+      }
+      return null;
+    })();
+    // у вкладки, восстановленной после перезапуска и ещё не загруженной, адрес about:blank — берём его из сессии
+    const urlOf = tab => {
+      if (tab.hasAttribute("pending")) {
+        try {
+          return SS.getLazyTabValue(tab, "url") || "";
+        } catch {}
+      }
+      return tab.linkedBrowser?.currentURI?.spec || "";
+    };
+    const isHd = tab => HD.test(urlOf(tab)) || HD.test(tab.linkedBrowser?.userTypedValue || "");
     // чужие вкладки в группу не пускаем: перетащенная, добавленная из меню или открытая рядом сразу выходит
     const guard = e => {
       const g = e.target;
@@ -448,7 +516,7 @@
         return;
       }
       win.setTimeout(() => {
-        if (tab.group === g && !tab.closing && !isHd(tab)) {
+        if (tab.group === g && !tab.closing && !tab.hasAttribute("pending") && !isHd(tab)) {
           gB.ungroupTab(tab);
         }
       }, 0);
@@ -456,22 +524,35 @@
     win.addEventListener("TabGrouped", guard);
     onUnload.push(() => win.removeEventListener("TabGrouped", guard));
     const enabled = () => studio.readConfig().hdGroup !== false && Services.prefs.getBoolPref("browser.tabs.groups.enabled", true);
-    const ours = () => (gB.tabGroups || []).find(g => g.id?.startsWith(PREFIX));
+    // у Floorp вкладки разложены по рабочим пространствам: группа своя в каждом
+    const space = tab => tab.getAttribute("floorpWorkspaceId") || "";
+    const ours = tab => (gB.tabGroups || []).find(g => g.id?.startsWith(PREFIX) && (!space(tab) || g.tabs.some(x => space(x) === space(tab))));
+    // старые закрытые копии группы не копим в «Недавно закрытых»
+    const forgetClosed = () => {
+      try {
+        for (const g of SS.getClosedTabGroups({ sourceWindow: win }) || []) {
+          if (String(g.id).startsWith(PREFIX)) {
+            SS.forgetClosedTabGroup(win, g.id);
+          }
+        }
+      } catch {}
+    };
     const place = tab => {
       if (!tab || tab.pinned || tab.closing || !tab.linkedBrowser) {
         return;
       }
-      const hd = HD.test(tab.linkedBrowser.currentURI?.spec || "");
+      const hd = HD.test(urlOf(tab));
       const inOurs = tab.group?.id?.startsWith(PREFIX);
       try {
         if (hd && !inOurs && enabled()) {
-          const g = ours();
+          const g = ours(tab);
           if (g) {
             g.addTabs([tab]);
           } else {
+            forgetClosed();
             gB.addTabGroup([tab], { id: `${PREFIX}-${Date.now()}`, label: "Hand Design", color: "purple", insertBefore: tab });
           }
-        } else if (!hd && inOurs) {
+        } else if (!hd && inOurs && !tab.hasAttribute("pending")) {
           gB.ungroupTab(tab);
         }
       } catch (e) {
@@ -487,7 +568,24 @@
     };
     gB.addTabsProgressListener(listener);
     onUnload.push(() => gB.removeTabsProgressListener(listener));
-    const all = () => [...gB.tabs].forEach(place);
+    // вкладка, восстановленная после перезапуска и ещё не загруженная, показывает значок из сессии — ставим наш
+    const DOC_ICONS = [
+      [/^file:\/\/\/[^?#]*\.pdf([?#]|$)/i, "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Cdefs%3E%3ClinearGradient%20id='g'%20x1='0'%20y1='0'%20x2='1'%20y2='1'%3E%3Cstop%20offset='0'%20stop-color='%238b6cff'/%3E%3Cstop%20offset='1'%20stop-color='%233e8bff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width='32'%20height='32'%20rx='8'%20fill='url(%23g)'/%3E%3Cg%20fill='none'%20stroke='white'%20stroke-width='2.4'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M10%206.5h8l5%205v14H10z'/%3E%3Cpath%20d='M18%206.5v5h5M13.5%2016.5h6M13.5%2020.5h6'/%3E%3C/g%3E%3C/svg%3E"],
+      [/^file:\/\/\/[^?#]*\.(md|markdown|mdown|mkd|mkdn)([?#]|$)/i, "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Cdefs%3E%3ClinearGradient%20id='g'%20x1='0'%20y1='0'%20x2='1'%20y2='1'%3E%3Cstop%20offset='0'%20stop-color='%238b6cff'/%3E%3Cstop%20offset='1'%20stop-color='%233e8bff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width='32'%20height='32'%20rx='8'%20fill='url(%23g)'/%3E%3Cg%20fill='none'%20stroke='white'%20stroke-width='3'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M7.5%2022V10l5%206%205-6v12M23.5%2010v11.5M20%2018.5l3.5%203.5%203.5-3.5'/%3E%3C/g%3E%3C/svg%3E"],
+    ];
+    const docIcon = tab => {
+      if (!tab.hasAttribute("pending")) {
+        return;
+      }
+      const hit = DOC_ICONS.find(([re]) => re.test(urlOf(tab)));
+      if (hit) {
+        gB.setIcon(tab, hit[1]);
+      }
+    };
+    const all = () => [...gB.tabs].forEach(t => {
+      place(t);
+      docIcon(t);
+    });
     win.setTimeout(all, 1500);
     const obs = { observe: () => enabled() && all() };
     Services.prefs.addObserver("floorp.modern.studio", obs);
@@ -905,7 +1003,15 @@
           win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(url, { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
         }
       };
-      updGet.addEventListener("click", () => update && update.known() && openLink(update.known().zip));
+      updGet.addEventListener("click", async () => {
+        if (!update?.known()) {
+          return;
+        }
+        panel.hidePopup();
+        toast(T("Скачиваю Hand Design и проверяю подпись…"), "info");
+        const d = await update.download(win);
+        toast(d.ok ? T("Hand Design {0} скачан и проверен — файл в «Загрузках»", d.version) : T("Обновление не скачано: ") + T(String(d.error)), d.ok ? "info" : "error");
+      });
       updNotes.addEventListener("click", () => update && update.known() && openLink(update.known().notes));
       updLater.addEventListener("click", () => {
         const k = update?.known();
@@ -2823,6 +2929,233 @@
         toast(on ? T("Режим фокуса: Alt+Shift+Z — выйти") : T("Режим фокуса выключен"), "info");
       }
     }, true);
+  });
+  safe("external app dialog", () => {
+    // запрос «открыть программу»: короткий вопрос, пояснение, «Другое приложение» кнопкой
+    const URL = "chrome://mozapps/content/handling/permissionDialog.xhtml";
+    const HTML = "http://www.w3.org/1999/xhtml";
+    const CSS = `
+      :root[hd-ask] :is(#description, #change-app, #remember-label[hd-own]) { display: none; }
+      :root[hd-ask] dialog { padding: 20px 14px 14px; }
+      .hd-ask-head { display: flex; gap: 14px; align-items: center; margin: 0 4px 14px; }
+      .hd-ask-icon { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 13px; background: var(--fm-soft, rgb(128 128 128 / .16)); color: var(--fm-accent, AccentColor); }
+      .hd-ask-icon svg { width: 22px; height: 22px; }
+      .hd-ask-title { margin: 0 0 3px; font: 600 16px var(--fm-font, system-ui); }
+      .hd-ask-sub { margin: 0; color: var(--fm-muted, GrayText); font: 13px var(--fm-font, system-ui); }
+      .hd-ask-other { appearance: none; align-self: start; margin: 0 4px 2px; padding: 6px 14px; border: 1px solid var(--fm-line, rgb(128 128 128 / .3)); border-radius: 999px; background: none; color: inherit; font: 500 13px var(--fm-font, system-ui); cursor: pointer; }
+      .hd-ask-other:hover { background: var(--fm-hover, rgb(128 128 128 / .1)); }
+    `;
+    const build = doc => {
+      const w = Cu.waiveXrays(doc.defaultView.arguments?.[0] || {});
+      const p = w.principal;
+      if (!p || p.addonPolicy || !doc.getElementById("warning-bar")?.hidden) {
+        return;
+      }
+      const host = p.isContentPrincipal && p.host ? p.host.replace(/^www\./, "") : "";
+      const app = w.preferredHandlerName;
+      const scheme = w.handler?.type || "";
+      const cs = win.getComputedStyle(win.document.documentElement);
+      for (const k of cs) {
+        if (k.startsWith("--fm-") && !k.startsWith("--fm-ic-")) {
+          doc.documentElement.style.setProperty(k, cs.getPropertyValue(k));
+        }
+      }
+      const wu = doc.defaultView.windowUtils;
+      wu.loadSheetUsingURIString("data:text/css;charset=utf-8," + encodeURIComponent(CSS), wu.AUTHOR_SHEET);
+      const el = (cls, text) => {
+        const e = doc.createElementNS(HTML, "div");
+        e.className = cls;
+        if (text) {
+          e.textContent = text;
+        }
+        return e;
+      };
+      const head = el("hd-ask-head");
+      const words = el("");
+      const sub = el("hd-ask-sub", app
+        ? (host ? T("Сайт {0} хочет открыть программу на компьютере.", host) : T("Ссылка откроется в программе на компьютере."))
+        : (host ? T("Сайт {0} хочет открыть ссылку {1}. Для неё нужно выбрать программу.", host, scheme) : T("Для ссылки {0} нужно выбрать программу.", scheme)));
+      sub.id = "hd-ask-sub";
+      words.append(el("hd-ask-title", app ? T("Открыть «{0}»?", app) : T("Открыть ссылку {0}?", scheme)), sub);
+      // значок своим SVG: data:-картинки в этом окне запрещает его CSP
+      const icon = el("hd-ask-icon");
+      const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      for (const [k, v] of [["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "1.8"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"]]) {
+        svg.setAttribute(k, v);
+      }
+      const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", "M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4");
+      svg.append(path);
+      icon.append(svg);
+      head.append(icon, words);
+      const box = doc.getElementById("description-box");
+      box.prepend(head);
+      doc.documentElement.setAttribute("aria-describedby", "hd-ask-sub");
+      const change = doc.getElementById("change-app");
+      if (change && !change.hidden) {
+        const b = doc.createElementNS(HTML, "button");
+        b.className = "hd-ask-other";
+        b.textContent = T("Другое приложение");
+        b.addEventListener("click", () => change.click());
+        box.append(b);
+      }
+      const label = doc.getElementById("remember-label");
+      if (host && label) {
+        label.setAttribute("hd-own", "");
+        const own = doc.createElementNS(HTML, "span");
+        own.textContent = T("Больше не спрашивать для {0}", host);
+        label.after(own);
+      }
+      const acc = doc.querySelector("dialog")?.getButton("accept");
+      if (acc) {
+        acc.style.setProperty("background", "var(--fm-accent, AccentColor)", "important");
+        acc.style.setProperty("color", "var(--fm-on-accent, AccentColorText)", "important");
+        acc.style.setProperty("border-color", "transparent", "important");
+      }
+      doc.documentElement.setAttribute("hd-ask", "");
+    };
+    const obs = {
+      observe(doc) {
+        if (doc.documentURI !== URL || doc.defaultView?.browsingContext?.topChromeWindow !== win) {
+          return;
+        }
+        // окно меряет себя после mozSubdialogReady — к этому времени наши строки уже на месте
+        doc.defaultView.addEventListener("DOMContentLoaded", () => {
+          doc.mozSubdialogReady = new Promise(done => doc.defaultView.setTimeout(() => {
+            try {
+              build(doc);
+            } catch (e) {
+              console.error("[redesigned-fox] external app dialog:", e);
+            }
+            done();
+          }, 0));
+        }, { once: true });
+      },
+    };
+    Services.obs.addObserver(obs, "document-element-inserted");
+    onUnload.push(() => Services.obs.removeObserver(obs, "document-element-inserted"));
+  });
+  safe("print window", () => {
+    // окно печати в стиле Hand Design: «Все настройки» всегда свёрнуты, ориентация без значков, листалка таблеткой
+    const URL = "chrome://global/content/print.html";
+    const PAGER = `
+      :host { bottom: 20px; }
+      .container { gap: 2px; padding: 4px; border: 1px solid var(--fm-line, ThreeDShadow); border-radius: 999px; background: var(--fm-menu, Canvas); box-shadow: var(--fm-pop, 0 6px 18px rgb(0 0 0 / .25)); color: var(--fm-ink, CanvasText); }
+      .container::before { display: none; }
+      .toolbarButton, .toolbarCenter { min-width: 34px; min-height: 34px; padding: 0; border: 0 !important; border-radius: 999px !important; }
+      .toolbarButton::after { fill: currentColor; background-size: 14px; }
+      .toolbarButton:hover { background: var(--fm-hover, rgb(128 128 128 / .15)); }
+      .toolbarButton:hover:active { background: var(--fm-press, rgb(128 128 128 / .25)); }
+      .toolbarButton:disabled { opacity: .35; background: none; }
+      .toolbarCenter { padding: 0 14px; font: 600 13px var(--fm-font, system-ui); font-variant-numeric: tabular-nums; }
+    `;
+    const SIDE = `
+      body > hr, .body-container > hr, form > hr { border-color: var(--fm-line, ThreeDShadow) !important; }
+      .header-container { padding-block: 18px 12px !important; }
+      #page-header { font: 700 20px var(--fm-font, system-ui) !important; }
+      #sheet-count { padding: 3px 10px !important; border-radius: 999px; background: var(--fm-hover, rgb(128 128 128 / .12)); color: var(--fm-muted, GrayText) !important; font: 500 12px var(--fm-font, system-ui) !important; }
+      .section-block { margin-block: 0 16px !important; }
+      .block-label { margin-bottom: 7px !important; color: var(--fm-muted, GrayText) !important; font: 600 12.5px var(--fm-font, system-ui) !important; }
+      select, copy-count-input input, #custom-range, input[type="number"], input[type="text"] { min-height: 36px; border: 1px solid var(--fm-line, ThreeDShadow) !important; border-radius: 12px !important; background-color: var(--fm-field, Field) !important; color: var(--fm-ink, FieldText) !important; }
+      select:hover { border-color: color-mix(in srgb, var(--fm-accent, AccentColor) 45%, var(--fm-line, ThreeDShadow)) !important; }
+      #more-settings > summary { border-radius: 12px; padding: 8px 10px !important; color: var(--fm-ink, CanvasText) !important; font: 600 13px var(--fm-font, system-ui) !important; }
+      #more-settings > summary:hover { background: var(--fm-hover, rgb(128 128 128 / .12)); }
+      #system-print a { color: var(--fm-muted, GrayText) !important; font: 12.5px var(--fm-font, system-ui) !important; text-decoration: none !important; }
+      #system-print a:hover { color: var(--fm-ink, CanvasText) !important; text-decoration: underline !important; }
+      #button-container button { min-height: 36px; padding-inline: 20px !important; border-radius: 999px !important; font: 600 13px var(--fm-font, system-ui) !important; }
+      #print-button { background: var(--fm-accent, AccentColor) !important; color: var(--fm-on-accent, AccentColorText) !important; border-color: transparent !important; }
+    `;
+    const pager = () => {
+      for (const el of win.document.querySelectorAll("printpreview-pagination")) {
+        const root = el.shadowRoot;
+        if (!root || el.hasAttribute("hd-styled")) {
+          continue;
+        }
+        const sheet = new win.CSSStyleSheet();
+        sheet.replaceSync(PAGER);
+        root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+        el.setAttribute("hd-styled", "");
+      }
+    };
+    const tidy = doc => {
+      pager();
+      const cs = win.getComputedStyle(win.document.documentElement);
+      for (const k of cs) {
+        if (k.startsWith("--fm-") && !k.startsWith("--fm-ic-")) {
+          doc.documentElement.style.setProperty(k, cs.getPropertyValue(k));
+        }
+      }
+      const wu = doc.defaultView.windowUtils;
+      wu.loadSheetUsingURIString("data:text/css;charset=utf-8," + encodeURIComponent(SIDE), wu.AUTHOR_SHEET);
+      let tries = 0;
+      const step = () => {
+        const summary = doc.querySelector("#more-settings > summary");
+        const ready = summary && Cu.waiveXrays(summary).label;
+        if (!ready) {
+          if (++tries < 50) {
+            doc.defaultView.setTimeout(step, 100);
+          }
+          return;
+        }
+        const details = summary.parentNode;
+        if (details.open) {
+          details.open = false;
+          Cu.waiveXrays(summary).updateSummary?.(false);
+        }
+        for (const item of doc.querySelectorAll("#orientation-control > moz-segmented-control-item")) {
+          item.removeAttribute("iconsrc");
+        }
+        pager();
+      };
+      step();
+    };
+    const obs = {
+      observe(doc) {
+        if (doc.documentURI === URL && doc.defaultView?.browsingContext?.topChromeWindow === win) {
+          doc.defaultView.addEventListener("load", () => tidy(doc), { once: true });
+        }
+      },
+    };
+    Services.obs.addObserver(obs, "document-element-inserted");
+    onUnload.push(() => Services.obs.removeObserver(obs, "document-element-inserted"));
+  });
+  safe("camera prompt", () => {
+    // запрос камеры и микрофона: пояснение под вопросом и устройства карточками
+    const CSS = `
+      #webRTC-shareDevices-notification { width: 380px; }
+      #webRTC-shareDevices-notification-description { font-size: 14.5px; font-weight: 600; line-height: 1.35; }
+      #webRTC-shareDevices-notification-description[hd-sub]::after { content: attr(hd-sub); display: block; margin-top: 5px; color: var(--fm-muted, GrayText); font-size: 12.5px; font-weight: 400; }
+      #webRTC-shareDevices-notification :is(#webRTC-selectCamera, #webRTC-selectMicrophone, #webRTC-selectSpeaker) > .webRTC-selectDevice-selector-container { gap: 10px; align-items: center; min-height: 40px; padding: 4px 12px; border-radius: 12px; background: var(--fm-hover, rgb(128 128 128 / .1)); }
+      #webRTC-shareDevices-notification .webRTC-selectDevice-icon { fill: var(--fm-accent, AccentColor); }
+      #webRTC-shareDevices-notification .popup-notification-bottom-content { margin-top: 6px; }
+    `;
+    win.windowUtils.loadSheetUsingURIString("data:text/css;charset=utf-8," + encodeURIComponent(CSS), win.windowUtils.AUTHOR_SHEET);
+    const doc = win.document;
+    const shown = id => {
+      const e = doc.getElementById(id);
+      return !!e && !e.hidden;
+    };
+    const fill = () => {
+      const desc = doc.getElementById("webRTC-shareDevices-notification-description");
+      if (!desc) {
+        return;
+      }
+      const cam = shown("webRTC-selectCamera");
+      const mic = shown("webRTC-selectMicrophone");
+      const what = shown("webRTC-selectWindowOrScreen") ? "" : cam && mic ? T("Сайт будет видеть и слышать вас.") : cam ? T("Сайт будет видеть вас.") : mic ? T("Сайт будет слышать вас.") : "";
+      if (what) {
+        desc.setAttribute("hd-sub", what + " " + T("Выключить доступ можно значком в адресной строке."));
+      } else {
+        desc.removeAttribute("hd-sub");
+      }
+    };
+    const panel = win.PopupNotifications?.panel;
+    if (panel) {
+      const on = () => win.setTimeout(fill, 0);
+      panel.addEventListener("popupshowing", on);
+      onUnload.push(() => panel.removeEventListener("popupshowing", on));
+    }
   });
   safe("share picker", () => {
     /* выбор, что показать: вместо выпадающего списка Firefox — вкладки и карточки.

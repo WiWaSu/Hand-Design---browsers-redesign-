@@ -78,7 +78,7 @@ h3 { font: 650 16px "Segoe UI Variable Display", "Segoe UI", sans-serif; margin:
 .nav a[changed]::after { content: ""; flex: none; width: 6px; height: 6px; margin-inline-start: auto; border-radius: 50%; background: var(--acc); }
 .nav [hidden] { display: none; }
 .groups { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
-.sec-title { font-size: 24px; margin: 18px 0 -6px 4px; }
+.sec-title { font-size: 24px; line-height: 1.25; margin: 18px 0 4px 4px; }
 .groups > .sec-title:first-child, .start .sec-title { margin-top: 0; }
 .groups [hidden], .groups .row[off], .groups .row[miss] { display: none; }
 :root[searching] .start { display: none; }

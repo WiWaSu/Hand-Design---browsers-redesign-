@@ -557,20 +557,32 @@ export function mountNewtab(win, doc, api) {
       "--hd-bg": g("--fm-frame", "#111"),
     };
   };
+  // ответы страницы приходят без источника (их шлёт привилегированный код), соседние виджеты так подделать не могут
   const BRIDGE = `(()=>{const P=new Map;let N=0;const call=(op,a)=>new Promise(r=>{const id=++N;P.set(id,r);parent.postMessage({hd:1,id,op,a},"*")});
 const S={settings:[],theme:[]};const vars=v=>{for(const k in v)document.documentElement.style.setProperty(k,v[k])};
-addEventListener("message",e=>{const d=e.data;if(e.source!==parent||!d||d.hd!==1)return;if(d.re){P.get(d.re)?.(d.result);P.delete(d.re);return}
+addEventListener("message",e=>{const d=e.data;if((e.source!==parent&&e.source!==null)||!d||d.hd!==1)return;if(d.re){P.get(d.re)?.(d.result);P.delete(d.re);return}
 if(d.type==="settings"){hd.settings=d.settings;S.settings.forEach(f=>{try{f(d.settings)}catch(x){console.error(x)}})}
 if(d.type==="theme"){vars(d.vars);S.theme.forEach(f=>{try{f()}catch(x){console.error(x)}})}});
 const hd={settings:__S__,onSettings:f=>S.settings.push(f),onTheme:f=>S.theme.push(f),
 fetch:url=>call("fetch",{url:String(url)}).then(r=>{let j=null;try{j=JSON.parse(r.text)}catch(x){}return{ok:!!r.ok,status:r.status||0,text:r.text||"",json:j}}),
 store:{get:k=>call("get",{k:String(k)}),set:(k,v)=>call("set",{k:String(k),v})},open:url=>call("open",{url:String(url)})};
 Object.defineProperty(window,"hd",{value:Object.freeze(hd)});vars(__V__)})();`;
-  const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: https:; font-src data:; media-src data: blob:";
+  // картинки — только со своих адресов виджета: иначе через адрес картинки можно вынести данные куда угодно
+  const origins = network => [...new Set((Array.isArray(network) ? network : []).map(u => {
+    try {
+      const x = new URL(u);
+      return x.protocol === "https:" ? x.origin : null;
+    } catch {
+      return null;
+    }
+  }).filter(Boolean))];
+  const CSP = network => `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: ${origins(network).join(" ")}; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'`;
   const json = v => JSON.stringify(v).replace(/</g, "\\u003c");
-  function srcdoc(code, settings) {
-    const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}"><style>:root{color-scheme:light dark}html,body{margin:0;height:100%;background:transparent;color:var(--hd-ink);font-family:var(--hd-font);overflow:hidden}</style><script>${BRIDGE.replace("__S__", json(settings)).replace("__V__", json(themeVars()))}<\/script>`;
-    return /<head[^>]*>/i.test(code) ? code.replace(/<head[^>]*>/i, m => m + head) : head + code;
+  // CSP первой строкой head: meta CSP вне head браузер не применяет, а всё до неё грузится без ограничений
+  function srcdoc(code, settings, network) {
+    const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP(network)}"><meta http-equiv="x-dns-prefetch-control" content="off"><style>:root{color-scheme:light dark}html,body{margin:0;height:100%;background:transparent;color:var(--hd-ink);font-family:var(--hd-font);overflow:hidden}</style><script>${BRIDGE.replace("__S__", json(settings)).replace("__V__", json(themeVars()))}<\/script>`;
+    const widget = String(code).replace(/<!doctype[^>]*>|<\/?(?:html|head|body)\b[^>]*>/gi, "");
+    return `<!doctype html><html><head>${head}</head><body>${widget}</body></html>`;
   }
   function parseMeta(code) {
     const d = new win.DOMParser().parseFromString(code, "text/html");
@@ -611,26 +623,54 @@ Object.defineProperty(window,"hd",{value:Object.freeze(hd)});vars(__V__)})();`;
     if (d.op === "fetch") result = await q("fetch", { id: it.id, url: a.url });
     else if (d.op === "get") result = (it.o.store || {})[a.k] ?? null;
     else if (d.op === "set") {
-      const st = { ...(it.o.store || {}), [a.k]: a.v };
+      // значение из рамки — обёртка чужого объекта: в состояние кладём его копию как простой JSON
+      let v = null;
+      try {
+        v = a.v === undefined ? null : JSON.parse(JSON.stringify(a.v));
+      } catch {}
+      const st = { ...(it.o.store || {}), [String(a.k)]: v };
       if (JSON.stringify(st).length <= STORE_MAX) {
         it.o.store = st;
         save();
         result = true;
       } else result = false;
-    } else if (d.op === "open") result = await q("open", { url: a.url });
+    } else if (d.op === "open") {
+      // ссылку открываем только сразу после щелчка внутри этого виджета, один щелчок — одна ссылка.
+      // Активацию страницы не смотрим: Firefox считает её активной несколько секунд после открытия вкладки
+      const fd = f[0].contentDocument;
+      if (fd?.hasValidTransientUserGestureActivation) {
+        fd.consumeTransientUserGestureActivation();
+        result = await q("open", { url: a.url });
+      }
+    }
     e.source.postMessage({ hd: 1, re: d.id, result }, "*");
   });
+  // до первого своего виджета выключаем preconnect в браузере: он выдаёт имена серверов мимо CSP
+  let guard = null;
   async function renderCustom(c, body, alive) {
+    guard ??= q("net-guard");
+    await guard;
     const r = await q("file-read", { id: c.it.id, kind: "code" });
     if (!alive()) return;
     if (!r?.text) {
       body.append(h("div", "hd-w-empty", t("Код виджета не найден")));
       return;
     }
+    // код меняли не через Hand Design: не запускаем, пока вы его не посмотрите
+    if (!c.it.o.hash) {
+      c.it.o.hash = r.hash;
+      save();
+    } else if (r.hash !== c.it.o.hash) {
+      const box = h("div", "hd-w-empty", t("Код виджета изменили не через Hand Design. Проверьте его, прежде чем запускать."));
+      const check = h("button", "hd-pill", t("Проверить"));
+      check.addEventListener("click", () => openCustom(c.it));
+      body.append(box, check);
+      return;
+    }
     const fr = h("iframe", "hd-frame");
     fr.setAttribute("sandbox", "allow-scripts");
     fr.setAttribute("referrerpolicy", "no-referrer");
-    fr.srcdoc = srcdoc(r.text, c.it.o.values || {});
+    fr.srcdoc = srcdoc(r.text, c.it.o.values || {}, c.it.o.network);
     body.append(fr);
     frames.set(fr, c.it.id);
     c.frameOff = () => frames.delete(fr);
@@ -705,7 +745,10 @@ Object.defineProperty(window,"hd",{value:Object.freeze(hd)});vars(__V__)})();`;
       if (pvFrame) frames.delete(pvFrame);
       pvFrame = h("iframe", "hd-frame");
       pvFrame.setAttribute("sandbox", "allow-scripts");
-      pvFrame.srcdoc = srcdoc(ta.value, values);
+      pvFrame.setAttribute("referrerpolicy", "no-referrer");
+      const fr = pvFrame;
+      const code = srcdoc(ta.value, values, []);
+      (guard ??= q("net-guard")).then(() => fr === pvFrame && (fr.srcdoc = code));
       pvBody.append(pvFrame);
       metaBox.append(h("b", "", meta.name));
       metaBox.append(h("small", "", meta.network.length ? t("Ходит в интернет: ") + meta.network.map(u => new URL(u).host).join(", ") : t("Без интернета")));
@@ -742,7 +785,8 @@ Object.defineProperty(window,"hd",{value:Object.freeze(hd)});vars(__V__)})();`;
       let it = existing ? state.items.find(x => x.id === existing.id) : null;
       if (!it) it = add("custom", { w: meta.w, h: meta.h, o: {} });
       it.o = { ...(it.o || {}), name: meta.name, network: meta.network, values, store: it.o?.store || {} };
-      await q("file-save", { id: it.id, kind: "code", text: ta.value });
+      const saved = await q("file-save", { id: it.id, kind: "code", text: ta.value });
+      it.o.hash = saved?.hash || "";
       save();
       dlg.remove();
       renderAll();

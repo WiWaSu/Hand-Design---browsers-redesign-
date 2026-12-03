@@ -10,6 +10,69 @@
 The installer version is shown in the setup window, the console and
 `chrome\floorp-modern-version.txt` in the profile.
 
+## 3.3.0 — 2026-12-03
+
+**English summary:** Updates are now authenticated: latest.json is signed with the author's Ed25519 key, Hand Design announces only versions with a valid signature, and "Download" fetches the installer itself and saves it only if its SHA-256 matches the signed value. Custom widgets get more limits: DNS prefetching and preconnect are off in the whole browser while a page with custom widgets is open (nested frames could leak a server name), hd.fetch is limited to 30 requests and 5 MB a minute, and a widget whose file changed outside Hand Design does not run until you check it. The .exe refuses to install when administrator rights were given by another account and cleans up its setup folder. Notes keep a draft of unsaved text and offer to restore it after a crash, and retry saving when the folder is unavailable. The Hand Design tab group no longer piles up closed copies and keeps one group per Floorp workspace; restored PDF and Markdown tabs show the right icon right away. The "Recently closed" widget works again in Firefox 160. Files opened with the browser get their own Explorer icons (PDF, Markdown, CSV, HTML, SVG, images, TXT, JSON). New in the window: a clearer "Open app" request, a camera and microphone request that says what the site gets, a print window that always opens with the main settings only, a Print button in the Markdown viewer with a light page even in dark themes, and a performance mode in Studio that turns off animations and blur. The per-site VPN switch from before Firefox 161 is back. Fixed: wallpapers on the Hand Design new tab, and printing from the image editor.
+
+- Подлинность обновлений:
+  - `latest.json` подписан ключом Ed25519 автора, открытый ключ встроен в Hand Design. О новой версии Hand Design сообщает, только если подпись верна, так что подменённый файл не выдаст себя за обновление, даже если кто-то получит доступ к репозиторию.
+  - «Скачать» в уведомлении и в Studio сам качает установщик, сверяет SHA-256 с подписанным и кладёт файл в «Загрузки», только если всё совпало. Иначе показывает, что не так, и ничего не сохраняет.
+- Свои виджеты:
+  - Вложенная рамка внутри виджета могла выдать имя сервера через DNS: на неё не действовал запрет предварительного поиска. Теперь, пока открыта страница со своими виджетами, во всём браузере выключены и `preconnect`, и предварительный поиск DNS. Это значения по умолчанию, в профиль они не пишутся и возвращаются сами. Если вы меняли эти настройки сами, они не трогаются.
+  - `hd.fetch` — не больше 30 запросов и 5 МБ в минуту на виджет, считаются настоящие байты ответа. Ответ больше 1 МБ обрывается на лимите, а не скачивается целиком.
+  - Страховка на уровне сети: браузер отменяет любой запрос из рамки своего виджета, если адрес не объявил ни один свой виджет. Firefox иногда начинал загружать картинки из `srcset` и `<picture>` раньше, чем применял правила рамки, и такой запрос мог уйти на чужой сервер.
+  - `hd.fetch` не идёт по перенаправлениям. Раньше открытый редирект на объявленном сервере позволял виджету отправить запрос на любой адрес.
+  - Если файл виджета изменили не через Hand Design, виджет не запускается и предлагает его проверить.
+  - `hd.store.set` сохраняет и объекты, не только числа и строки.
+- Установщик:
+  - Если права администратора ввели от имени другой учётной записи, `.exe` говорит об этом и не ставит Hand Design в чужие профили.
+  - После закрытия окна установщика `.exe` убирает за собой `C:\Program Files\Hand Design\Setup`.
+- Заметки:
+  - Несохранённый текст держится в черновике. Если браузер закрылся раньше, чем заметка записалась, при открытии Hand Design предложит восстановить её.
+  - Если папка недоступна (флешка, OneDrive без сети), сохранение повторяется само через 5, 10, 20 секунд и дальше, текст при этом остаётся в черновике.
+- Вкладки и группы:
+  - Группа «Hand Design» больше не копит закрытые копии в «Недавно закрытых».
+  - Во Floorp у каждого рабочего пространства своя группа «Hand Design»: вкладка больше не уезжает в группу из другого пространства.
+  - Вкладки PDF и Markdown, восстановленные после перезапуска, сразу показывают синий значок, а не значок из старой сессии.
+  - Firefox 160 перенёс `SessionStore`, и из-за этого не работал виджет «Недавно закрытые», а спящие вкладки могли выпадать из группы. Исправлено.
+- В вертикальных вкладках заголовок обычной группы нажимался только по названию, хотя подсвечивалась вся строка. Теперь группа сворачивается щелчком в любом месте строки.
+- Свои значки файлов в Проводнике: цветной листок с белым знаком для Markdown, CSV, PDF, HTML, SVG, картинок, TXT и JSON. В мелких размерах остаются цвет и знак, в крупных добавляется подпись. Установщик (галочка «Открывать файлы в браузере») ставит их типам Hand Design и типам HTML и PDF самого браузера, а в «Открыть с помощью» браузер теперь есть и для HTML, SVG, картинок, TXT и JSON. Приложения по умолчанию по-прежнему выбираете вы сами в Параметрах. При удалении прежние значки возвращаются. Если Firefox при обновлении вернёт свой значок, Hand Design поставит свой заново при следующем обновлении.
+- На новой вкладке Hand Design обои не выбирались: щелчок записывал выбор, но страница его не видела и оставляла прежний фон. Firefox не передаёт строковые настройки в процесс, где работает эта страница, поэтому теперь она спрашивает выбранные обои у браузера. Другие открытые новые вкладки подхватывают выбор, когда на них переключаешься.
+- Печать из редактора картинок раньше отправляла на лист страницу редактора: кусок панели с ползунком и масштабом, картинку в масштабе окна, обрезанную по его высоте. Теперь печатается только картинка со всеми правками, целиком и вписанная в лист.
+- В панели VPN снова есть переключатель, который выключает VPN на открытом сайте. В Firefox 161 его заменили «Правилами для сайтов». Вернуть их можно в Studio → Меню.
+- Окно «Открыть приложение» переделано. Сверху короткий вопрос («Открыть «Claude»?») и строка о том, какой сайт просит. «Другое приложение» теперь кнопка, а не ссылка. Галочка говорит прямо: «Больше не спрашивать для claude.ai».
+- В запросе камеры и микрофона под вопросом есть пояснение: что сайт будет видеть или слышать и где потом выключить доступ. Устройства показаны карточками.
+- Окно печати всегда открывается с главными настройками: принтер, копии, ориентация, страницы, цвет. Остальное лежит под «Все настройки». Раньше Firefox запоминал, что их раскрыли, и показывал все сразу. Подписи «Книжная» и «Альбомная» больше не обрезаются. Панель настроек и листалка страниц под предпросмотром оформлены в цветах темы: подписи приглушены, поля и кнопки скруглены, листалка стала таблеткой вместо серой полоски с рамками.
+- В просмотре Markdown появилась кнопка «Печать». На листе только сам документ, без панелей, в светлых цветах даже при тёмной теме. Заголовки не отрываются от текста, таблицы и блоки кода не режутся между страницами.
+- Режим производительности в Studio → Система. Он убирает анимации и размытие в окне браузера, в меню и на страницах Hand Design. Сайты не меняются.
+- Автотесты лежат в папке `tests/` репозитория: проверки безопасности виджетов, подписи обновлений, группы вкладок и черновиков Заметок. Их прогоняют в Floorp и Firefox перед каждым релизом. В установочный `.zip` они не входят: им нужна папка с исходниками.
+
+## 3.2.0 — 2026-11-27
+
+**English summary:** Security fixes for custom widgets on the Hand Design new tab and for the installer. A custom widget could put content before its security policy, so the policy did not apply and the widget could send data to any server. The policy now always comes first, pictures load only from the addresses the widget declared, and a widget can no longer send data out by changing its own address. A widget opens a link only right after you click inside it. Widgets also never got answers from `hd.store.get` and `hd.fetch`; that works now. Widgets can no longer leak a server name through DNS prefetching or preconnect. The installer starts PowerShell by its full path, the .exe asks for administrator rights at start and runs the installer from Program Files, update links lead only to this repository, and release notes list SHA-256 hashes. The bookmarks bar drops the pill around every bookmark: items are plain until hovered, folders get an accent icon and a small arrow, and a thin line separates folders from sites. The image editor takes an exact brush size, opens with the select tool, and can place another picture on top that you move and resize. Images dropped into the browser open in the editor. Markdown and PDF files join the Hand Design tab group, PDFs get the blue document icon, and the group survives a browser restart. Site icons in the Ctrl+Tab switcher are sharp.
+
+- Свои виджеты на новой вкладке Hand Design:
+  - Если код виджета начинался не с `<head>`, правила безопасности рамки оказывались не на своём месте, и браузер их не применял. Такой виджет мог загрузить картинку, шрифт, стиль или видео с любого сервера и передать в адресе что угодно. Теперь правила всегда стоят первыми в документе виджета.
+  - Картинки виджет берёт только из `data:`, `blob:` и со своих объявленных адресов. Раньше — с любого https-сервера.
+  - Новая вкладка запрещает рамкам переходить на другие адреса, так что вынести данные сменой своего адреса виджет не может.
+  - `hd.open` открывает ссылку только сразу после щелчка внутри этого виджета, один щелчок — одна ссылка. Раньше виджет мог открывать вкладки сам, без вашего действия.
+  - Ответы на `hd.store.get`, `hd.fetch` и `hd.open` до виджета не доходили, смена темы и настроек тоже. Теперь доходят, а `hd.store.set` сохраняет и объекты, не только числа и строки.
+- Установщик запускает PowerShell по полному пути в `System32`. Раньше `.exe` сначала искал `powershell.exe` в своей папке, обычно это «Загрузки», и мог запустить подложенный туда файл. То же исправлено в `Setup.cmd`, `install.cmd`, `update.cmd` и `uninstall.cmd`.
+- Ссылки «Скачать» и «Что нового» в уведомлении об обновлении ведут только на страницы репозитория Hand Design на GitHub.
+- Свои виджеты больше не могут выдать имя сервера через DNS. Предварительный поиск DNS (`dns-prefetch` и ссылки) в документе виджета выключен, а `<link rel="preconnect">`, на который браузер не распространяет правила безопасности, выключен во всём браузере, пока открыта страница со своими виджетами. Настройка не записывается в профиль и возвращается сама.
+- `.exe` сразу просит права администратора, распаковывает установщик в `C:\Program Files\Hand Design\Setup` и запускает оттуда. Раньше он распаковывал файлы в папку пользователя, и программа, уже работающая от вашего имени, могла подменить их до того, как вы разрешите права администратора.
+- В заметках к релизу и в `latest.json` есть SHA-256 `.exe` и `.zip`, скачанный файл можно сверить.
+- Панель закладок без «таблеток»: закладки стоят без рамок и фона, подсветка появляется только под курсором. У папок значок в цвете акцента и стрелка, между папками и сайтами тонкая черта.
+- Редактор картинок:
+  - Толщина задаётся точно: ползунок до 60 и поле с числом до 200 вместо трёх кнопок. У выделенной линии, рамки или текста толщина меняется сразу.
+  - При открытии выбран инструмент «Выбрать и двигать», а не стрелка.
+  - Поверх открытой картинки можно положить другую: `Ctrl+V`, перетащить файл в окно или кнопка «Вставить картинку поверх». Вставленная картинка двигается, тянется за уголок с сохранением пропорций и поворачивается вместе с основной.
+- Картинка с диска, перетащенная в окно браузера, открывается в редакторе Hand Design, если он включён в Studio. Раньше открывался обычный просмотр картинки без правки.
+- Markdown и PDF с диска тоже попадают в группу вкладок «Hand Design». У PDF на вкладке синий значок, как у остальных документов.
+- Группа «Hand Design» держится после перезапуска браузера. Раньше вкладки выпадали из неё и возвращались, только когда на них нажмёшь.
+- Studio: заголовок «Начало» больше не залезает под карточку темы.
+- Значки сайтов в окне Ctrl+Tab больше не мутные: раньше туда растягивался значок размером со значок вкладки, теперь он рисуется под свой размер. Особенно заметно на значках Hand Design.
+
 ## 3.1.0 — 2026-11-26
 
 **English summary:** A Hand Design new tab with widgets (Studio → New tab): clock, search, shortcuts and wallpaper in the current theme plus 16 widgets you can drag anywhere and resize, drawn in the style of each theme (the calendar keeps events by day, the note widget edits and adds tasks in place), and your own widgets from an .html file that run in an isolated frame. A “Notes and documents” side panel for the Floorp and Firefox sidebars, with search, recent and pinned notes, recent files and a quick note to Inbox, plus an optional toolbar button. Hand Design pages (Notes, Documents, Studio, tables, image editor) gather in one special “Hand Design” tab group with an H badge in the theme color. The Documents page is now one place for every file Hand Design works with: Markdown, tables, PDFs and images you've opened, grouped by day, with type filters, pinned files on top and search by name and inside .md and .csv. PDFs show the page you stopped on. The window buttons no longer drift off their place at 125–150% display scaling in Floorp; they are a bit larger now and line up with the tabs, and in Firefox they and the tab close button are normal size again. Small icons in the Midnight, Night Drive, Synthwave, Aero, Rose, Terminal and Cyberpunk packs are sharp again, and the VPN panel shows a proper status icon instead of a dark square.
@@ -57,6 +120,7 @@ The installer version is shown in the setup window, the console and
 - В превью вкладки при наведении у своей новой вкладки больше нет подписи «handdesign», а у Заметок, Документов и Studio вместо «handdesign» и «fmstudio» написано «Hand Design».
 - Панель VPN Firefox и Floorp: вместо значка состояния был тёмный квадрат. Теперь там значок из выбранного набора в цвете состояния: зелёный щит, когда VPN включён или отключён для сайта, предупреждение при ошибке.
 - Значки паков Midnight, Night Drive, Synthwave, Aero, Rose, Terminal и Cyberpunk на мелком размере были мутными: полые линии, свечение и ореол сливались в кашу. Теперь значок до 26 пикселей рисуется обычной чёткой линией, а крупный остаётся как в паке.
+- Панель инструментов в Заметках и в просмотрщике Markdown была пустой: вместо значков стояли тонкие чёрточки. Значки снова на месте.
 
 ## 3.0.0 — 2026-11-25
 

@@ -62,7 +62,6 @@ let bootSent = false;
 
 /* Обои новой вкладки. Те же ключи понимает установщик (параметр -Wall). */
 const PREF_WALL = "floorp.modern.wallpaper"; // theme | <ключ ниже> | custom
-const PREF_WALL_DIM = "floorp.modern.wallpaper.dim"; // затемнение 0…70 %
 const WALLS = [
   ["aurora", "Аврора", "radial-gradient(40% 50% at 22% 28%, rgb(107 77 255 / .9), transparent 70%), radial-gradient(36% 44% at 78% 22%, rgb(180 77 255 / .7), transparent 70%), radial-gradient(42% 52% at 62% 82%, rgb(0 180 255 / .55), transparent 70%), radial-gradient(30% 36% at 18% 86%, rgb(255 80 170 / .4), transparent 70%), #05060c"],
   ["iris", "Ирис", "radial-gradient(60% 55% at 18% 18%, #409cff, transparent 62%), radial-gradient(55% 60% at 85% 30%, #7a3cc8, transparent 65%), radial-gradient(60% 55% at 55% 95%, #ff5c8c, transparent 65%), #0a0b2a"],
@@ -75,6 +74,8 @@ const WALLS = [
   ["bloom", "Bloom", "radial-gradient(45% 55% at 52% 60%, rgb(120 170 255 / .95), transparent 62%), radial-gradient(35% 40% at 40% 50%, rgb(40 100 230 / .95), transparent 70%), #0b1a3a"],
   ["dune", "Дюна", "radial-gradient(60% 45% at 70% 25%, rgb(255 214 150 / .8), transparent 70%), linear-gradient(170deg, #c07a3a 0%, #6b3f22 55%, #2a1810 100%)"],
 ];
+
+const PDF_ICON = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Cdefs%3E%3ClinearGradient%20id='g'%20x1='0'%20y1='0'%20x2='1'%20y2='1'%3E%3Cstop%20offset='0'%20stop-color='%238b6cff'/%3E%3Cstop%20offset='1'%20stop-color='%233e8bff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width='32'%20height='32'%20rx='8'%20fill='url(%23g)'/%3E%3Cg%20fill='none'%20stroke='white'%20stroke-width='2.4'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M10%206.5h8l5%205v14H10z'/%3E%3Cpath%20d='M18%206.5v5h5M13.5%2016.5h6M13.5%2020.5h6'/%3E%3C/g%3E%3C/svg%3E";
 
 export class FloorpPdfTweaksChild extends JSWindowActorChild {
   #ac = null;
@@ -333,6 +334,11 @@ export class FloorpPdfTweaksChild extends JSWindowActorChild {
         this.#setupMarkdown().catch(e => console.error("[pdf-tweaks] markdown:", e));
         return;
       }
+      // картинка с диска, в том числе перетащенная в окно: открываем в редакторе Hand Design
+      if (!this.browsingContext?.parent && doc.location?.protocol === "file:" && doc.mozSyntheticDocument && /^image\//.test(doc.contentType) && /\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(doc.location.pathname)) {
+        this.sendAsyncMessage("PdfTweaks:image", { url: doc.documentURI });
+        return;
+      }
     } catch (e) {
       console.error("[pdf-tweaks] markdown:", e);
     }
@@ -418,6 +424,13 @@ export class FloorpPdfTweaksChild extends JSWindowActorChild {
       if (href.startsWith("file:") && /\.pdf$/i.test(href)) {
         this.sendAsyncMessage("PdfTweaks:opened", { url: href });
       }
+    } catch {}
+    try {
+      // синий значок вкладки, как у остальных документов Hand Design
+      const icon = doc.createElement("link");
+      icon.rel = "icon";
+      icon.href = PDF_ICON;
+      doc.head.append(icon);
     } catch {}
     try {
       this.#setupResume();
@@ -774,8 +787,7 @@ export class FloorpPdfTweaksChild extends JSWindowActorChild {
   #wallUrl = null;
   #wallRev = -1;
 
-  async #customWallUrl() {
-    const rev = Services.prefs.getIntPref(PREF_WALL + ".rev", 0);
+  async #customWallUrl(rev) {
     if (this.#wallUrl && this.#wallRev === rev) {
       return this.#wallUrl;
     }
@@ -872,17 +884,15 @@ export class FloorpPdfTweaksChild extends JSWindowActorChild {
     pop.append(more);
     body.append(btn, pop);
 
+    // выбор спрашиваем у браузера: в процесс своей новой вкладки Firefox строковые настройки не передаёт
     const apply = async () => {
-      let id = "theme";
-      let d = 15;
-      try {
-        id = Services.prefs.getStringPref(PREF_WALL, "theme");
-        d = Services.prefs.getIntPref(PREF_WALL_DIM, 15);
-      } catch {}
+      const s = await this.sendQuery("PdfTweaks:wall-state").catch(() => null);
+      let id = String(s?.id || "theme");
+      const d = Number.isFinite(s?.dim) ? s.dim : 15;
       const root = doc.documentElement;
       let bg = null;
       if (id === "custom") {
-        const url = await this.#customWallUrl().catch(() => null);
+        const url = await this.#customWallUrl(s?.rev ?? 0).catch(() => null);
         if (url) {
           bg = `center / cover no-repeat url("${url}")`;
         } else {
@@ -913,10 +923,11 @@ export class FloorpPdfTweaksChild extends JSWindowActorChild {
       }
     };
 
-    const send = data => {
+    const send = async data => {
       try {
-        this.sendAsyncMessage("PdfTweaks:wall-set", data);
+        await this.sendQuery("PdfTweaks:wall-set", data);
       } catch {}
+      apply();
     };
     const open = v => {
       pop.hidden = !v;
@@ -1010,10 +1021,11 @@ export class FloorpPdfTweaksChild extends JSWindowActorChild {
       }
     });
 
-    // выбор меняется сразу во всех открытых новых вкладках
+    // выбор меняется сразу во всех открытых новых вкладках; там, куда настройки не доходят, — когда вкладку снова показали
     const obs = { observe: () => apply() };
     Services.prefs.addObserver(PREF_WALL, obs);
     win.addEventListener("pagehide", () => Services.prefs.removeObserver(PREF_WALL, obs), { once: true });
+    doc.addEventListener("visibilitychange", () => doc.visibilityState === "visible" && apply());
     apply();
   }
 

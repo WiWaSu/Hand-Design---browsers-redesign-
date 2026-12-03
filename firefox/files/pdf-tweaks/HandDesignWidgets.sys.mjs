@@ -968,7 +968,7 @@ export const AI_PROMPT = `Сделай виджет для новой вклад
    Всё нужное даёт объект window.hd:
    - hd.settings — значения полей из settings; hd.onSettings(fn) — когда их поменяли;
    - await hd.store.get(key), await hd.store.set(key, value) — хранить свои данные (до 64 КБ);
-   - await hd.fetch(url) — запрос только к адресам из network, ответ { ok, status, text, json };
+   - await hd.fetch(url) — запрос только к адресам из network, без перенаправлений (указывайте конечный адрес), не больше 30 запросов в минуту, ответ { ok, status, text, json };
    - hd.open(url) — открыть ссылку в новой вкладке;
    - hd.onTheme(fn) — тема сменилась (переменные ниже уже обновлены).
 4. Оформление бери из переменных темы, свои цвета не задавай:

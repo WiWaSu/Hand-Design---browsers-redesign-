@@ -12,7 +12,7 @@ import { PARTS } from "resource://pdftweaks/themes/parts.sys.mjs";
 
 export const PREF = "floorp.modern.studio";
 // версия Hand Design — меняется вместе с VERSION (tools/build.sh проверяет)
-export const APP_VERSION = "3.1.0";
+export const APP_VERSION = "3.3.0";
 
 /* Описание всех настроек: из него рисуется страница, проверяются значения
    и собирается CSS. null = «как в теме». */
@@ -115,6 +115,7 @@ export const SCHEMA = [
     { key: "menuItemRadius", type: "range", label: "Скругление пунктов", hint: "Углы подсветки пункта под мышью", min: 0, max: 24, step: 1, unit: "px" },
     { key: "menuAlpha", type: "range", label: "Прозрачность", hint: "0 — меню сплошное, больше — сквозь него видно страницу", min: 0, max: 60, step: 5, unit: "%" },
     { key: "menuBlur", type: "range", label: "Размытие под меню", hint: "Заметно, только если меню прозрачное", min: 0, max: 40, step: 2, unit: "px" },
+    { key: "vpnSiteToggle", type: "bool", label: "Переключатель VPN для сайта", hint: "В панели VPN снова есть переключатель, который выключает VPN на открытом сайте, как до Firefox 161. Выключено — вместо него «Правила для сайтов»", area: "toolbar" },
   ] },
   { group: "appmenu", section: "Окно браузера", icon: "dashboard", title: "Главное меню ☰", desc: "Меню за кнопкой с тремя полосками", area: "toolbar", items: [
     { key: "tileShape", type: "select", label: "Подложка под значками", hint: "Цветные плитки за значками пунктов", options: [["circle", "Круги"], ["rounded", "Скруглённые"], ["square", "Квадраты"], ["none", "Без подложки"]] },
@@ -238,6 +239,9 @@ export const SCHEMA = [
   ] },
 
   /* ---------------- Система ---------------- */
+  { group: "perf", section: "Система", icon: "performance", title: "Производительность", desc: "Для слабых и старых компьютеров", area: "all", items: [
+    { key: "perf", type: "bool", label: "Режим производительности", hint: "Убирает анимации и размытие в окне браузера, в меню и на страницах Hand Design. Окно откликается быстрее и меньше грузит видеокарту. Сайты не меняются" },
+  ] },
   { group: "update", section: "Система", icon: "download", title: "Обновления", desc: "Новые версии Hand Design", area: "all", items: [
     { key: "checkUpdates", type: "bool", label: "Проверять при запуске", hint: "Раз за запуск браузера смотрит на GitHub, есть ли новая версия, и сообщает. Сам ничего не скачивает" },
   ] },
@@ -507,6 +511,9 @@ const TAB_SELECTED = {
 /* «Без скруглений»: тот же CSS, что в square-chrome.css / square-content.css
    (обновляется командой python3 tools/pack_themes.py) */
 // SQUARE-CSS BEGIN
+// режим производительности: 1ms вместо none, чтобы transitionend и animationend всё равно приходили
+const PERF_RULES = ":not(#fm-p1#fm-p2#fm-p3), :not(#fm-p1#fm-p2#fm-p3)::before, :not(#fm-p1#fm-p2#fm-p3)::after { animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; transition-delay: 0s !important; backdrop-filter: none !important; }\n:not(#fm-p1#fm-p2#fm-p3)::part(content) { backdrop-filter: none !important; }\n#fm-wall:not(#fm-p1#fm-p2) { filter: none !important; }";
+const PERF = `/* Hand Design: режим производительности */\n@-moz-document url-prefix("chrome://"), url-prefix("about:"), url-prefix("resource://") {\n${PERF_RULES}\n}\n${PERF_RULES.replaceAll(":not(#fm-p1", ":root[data-hd-md] :not(#fm-p1").replace("#fm-wall:not", ":root[data-hd-md] #fm-wall:not")}`;
 const SQUARE_CHROME = "/* Hand Design: «Без скруглений» — окна браузера (LAYER заменяется на имя слоя) */\n@-moz-document url-prefix(\"chrome://\") {\n@layer LAYER {\n:root, menupopup, panel, tooltip, #urlbar, .urlbarView {\n  --fm-radius: 0px !important; --panel-border-radius: 0px !important; --arrowpanel-border-radius: 0px !important;\n  --menuitem-border-radius: 0px !important; --arrowpanel-menuitem-border-radius: 0px !important;\n  --urlbarview-border-radius: 0px !important; --urlbar-border-radius: 0px !important;\n  --toolbarbutton-border-radius: 0px !important; --tab-border-radius: 0px !important;\n  --border-radius-small: 0px !important; --border-radius-medium: 0px !important;\n  --border-radius-large: 0px !important; --border-radius-xlarge: 0px !important; --button-border-radius: 0px !important;\n}\n:not(#fm-q1#fm-q2#fm-q3):not(radio, checkbox, .radio-check, .checkbox-check, input[type=\"radio\"], input[type=\"checkbox\"], .toggle-button, moz-toggle),\n:not(#fm-q1#fm-q2#fm-q3)::before, :not(#fm-q1#fm-q2#fm-q3)::after { border-radius: 0 !important; }\n:not(#fm-q1#fm-q2#fm-q3):is(menupopup, panel, tooltip)::part(content) { border-radius: 0 !important; }\n/* части внутри элементов (кнопки боковой панели, поля, меню новых версий Firefox) */\n:not(#fm-q1#fm-q2#fm-q3)::part(button), :not(#fm-q1#fm-q2#fm-q3)::part(content), :not(#fm-q1#fm-q2#fm-q3)::part(arrowscrollbox),\n:not(#fm-q1#fm-q2#fm-q3)::part(input), :not(#fm-q1#fm-q2#fm-q3)::part(label), :not(#fm-q1#fm-q2#fm-q3)::part(icon) { border-radius: 0 !important; }\n:is(menupopup, panel, tooltip, #sidebar-main, sidebar-main) { --panel-border-radius: 0px !important; --border-radius-circle: 0px !important; }\n#tabbrowser-tabpanels .browserContainer, #tabbrowser-tabbox, #browser, #sidebar-box, #sidebar-main { border-radius: 0 !important; }\n}\n}\n";
 const SQUARE_CONTENT = "/* Hand Design: «Без скруглений» — страницы браузера, новая вкладка, PDF (LAYER заменяется на имя слоя) */\n@-moz-document url-prefix(\"about:\"), url-prefix(\"chrome://\"), url-prefix(\"resource://\") {\n@layer LAYER {\n:root {\n  --fm-radius: 0px !important; --x-radius: 0px !important; --card-border-radius: 0px !important;\n  --box-border-radius: 0px !important; --button-border-radius: 0px !important; --input-text-border-radius: 0px !important;\n  --select-border-radius: 0px !important; --page-nav-button-border-radius: 0px !important;\n  --border-radius-small: 0px !important; --border-radius-medium: 0px !important;\n  --border-radius-large: 0px !important; --border-radius-xlarge: 0px !important;\n}\n:not(#fm-q1#fm-q2#fm-q3):not(input[type=\"radio\"], input[type=\"checkbox\"], .toggle-button),\n:not(#fm-q1#fm-q2#fm-q3)::before, :not(#fm-q1#fm-q2#fm-q3)::after { border-radius: 0 !important; }\n}\n}\n@layer LAYER {\n:root:has(#outerContainer #viewerContainer) { --x-radius: 0px !important; }\n:root:has(#outerContainer #viewerContainer) :not(#fm-q1#fm-q2#fm-q3),\n:root:has(#outerContainer #viewerContainer) :not(#fm-q1#fm-q2#fm-q3)::before,\n:root:has(#outerContainer #viewerContainer) :not(#fm-q1#fm-q2#fm-q3)::after { border-radius: 0 !important; }\n}\n";
 // SQUARE-CSS END
@@ -897,6 +904,9 @@ export function buildCss(cfgRaw) {
   }
   if (pdfVars.length) {
     out.push(`@-moz-document url-prefix("resource://pdf.js/") {\n${boost(`:root:has(#outerContainer #viewerContainer) { ${pdfVars.join(" ")} }`)}\n}`);
+  }
+  if (c.perf === true) {
+    out.push(PERF);
   }
   if (c.square === true) {
     out.push(SQUARE_CHROME.replaceAll("@layer LAYER", "@media all"));
