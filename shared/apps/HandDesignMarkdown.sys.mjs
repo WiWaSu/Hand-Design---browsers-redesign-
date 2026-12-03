@@ -476,6 +476,7 @@ export function mount(win, doc, { text, mtime = 0, name, folder, t, save, stat, 
         </nav>
         <div class="hd-md-actions">
           <span class="hd-md-state"></span>
+          <button type="button" class="hd-md-print"><i class="hd-ic" style="--i: var(--fm-ic-print)" aria-hidden="true"></i></button>
           <button type="button" class="hd-md-save" disabled></button>
         </div>
       </header>
@@ -514,6 +515,9 @@ export function mount(win, doc, { text, mtime = 0, name, folder, t, save, stat, 
     b.textContent = labels[b.dataset.mode];
   }
   saveBtn.textContent = t("Сохранить");
+  const printBtn = $(".hd-md-print");
+  printBtn.title = t("Печать (Ctrl+P)");
+  printBtn.setAttribute("aria-label", t("Печать"));
   const homeBtn = $(".hd-md-icon");
   homeBtn.title = t("Все документы");
   homeBtn.disabled = !home;
@@ -1081,6 +1085,8 @@ export function mount(win, doc, { text, mtime = 0, name, folder, t, save, stat, 
     b.addEventListener("click", () => setMode(b.dataset.mode));
   }
   saveBtn.addEventListener("click", () => doSave());
+  printBtn.addEventListener("click", () => doc.defaultView.print());
+  doc.defaultView.addEventListener("beforeprint", () => draw());
   page.addEventListener("click", e => {
     const li = e.target.closest(".hd-md-check")?.closest("[data-task]");
     if (!li) return;

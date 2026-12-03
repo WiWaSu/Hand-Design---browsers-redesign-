@@ -14,7 +14,7 @@ const api = (op, data = null) => new Promise(resolve => {
 });
 
 const svg = name => `<i class="hd-ic" style="--i: var(--fm-ic-${name})" aria-hidden="true"></i>`;
-const ICON = { move: "cursor", crop: "crop", pen: "pen", arrow: "arrow", rect: "shape", text: "text", blur: "blur", rotL: "rotateLeft", rotR: "rotateRight", flip: "flip", undo: "undo", redo: "redo", del: "delete", zoomOut: "minus", zoomIn: "plus" };
+const ICON = { move: "cursor", crop: "crop", pen: "pen", arrow: "arrow", rect: "shape", text: "text", blur: "blur", insert: "imageAdd", rotL: "rotateLeft", rotR: "rotateRight", flip: "flip", undo: "undo", redo: "redo", del: "delete", zoomOut: "minus", zoomIn: "plus" };
 const TOOLS = ["move", "crop", "pen", "arrow", "rect", "text", "blur"];
 const KEYS = { move: "V", crop: "C", pen: "P", arrow: "A", rect: "R", text: "T", blur: "B" };
 const CODES = Object.fromEntries(Object.entries(KEYS).map(([k, l]) => ["Key" + l, k]));
@@ -24,8 +24,9 @@ const COLORS = [
   "#30b0c7", "#007aff", "#5856d6", "#af52de", "#ff2d55",
   "#a2845e", "#ff6b6b", "#ffd60a", "#64d2ff", "#bf5af2",
 ];
-const STROKE = [3, 6, 11];
-const TEXT = [22, 36, 58];
+// толщина линий в долях от размера картинки (unit), текст — из неё же
+const SIZE_MIN = 1;
+const SIZE_MAX = 60;
 const FONT = `"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
 const MIME = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp" };
 const fmtOf = name => (/\.jpe?g$/i.test(name) ? "jpeg" : /\.webp$/i.test(name) ? "webp" : /\.png$/i.test(name) ? "png" : "");
@@ -52,8 +53,10 @@ document.body.innerHTML = `
       <div class="hd-img-group" data-for="edit">
         ${TOOLS.map(x => btn(x, "hd-csv-btn hd-img-tool")).join("")}
         <i></i>
+        ${btn("insert")}
+        <i></i>
         <span class="hd-img-colors"></span>
-        <span class="hd-img-sizes"></span>
+        <span class="hd-img-sizes"><i class="hd-img-sizedot"></i><input type="range" class="hd-img-range" min="1" max="60" step="1"><input type="number" class="hd-img-num" min="1" max="200" step="1"></span>
         <i></i>
         ${btn("rotL")}${btn("rotR")}${btn("flip")}
         <i></i>
@@ -104,7 +107,7 @@ const zoomVal = $(".hd-img-zoomval");
 
 const titles = {
   move: t("Выбрать и двигать"), crop: t("Обрезать"), pen: t("Кисть"), arrow: t("Стрелка"), rect: t("Рамка"), text: t("Текст"), blur: t("Размытие"),
-  rotL: t("Повернуть влево"), rotR: t("Повернуть вправо"), flip: t("Отразить"), undo: t("Отменить"), redo: t("Вернуть"), del: t("Удалить"),
+  insert: t("Вставить картинку поверх"), rotL: t("Повернуть влево"), rotR: t("Повернуть вправо"), flip: t("Отразить"), undo: t("Отменить"), redo: t("Вернуть"), del: t("Удалить"),
   zoomOut: t("Уменьшить"), zoomIn: t("Увеличить"),
 };
 for (const b of document.querySelectorAll(".hd-csv-btn")) {
@@ -127,9 +130,11 @@ empty.querySelector("p").textContent = t("Вставьте картинку (Ctr
 
 let base = null;
 let objs = [];
-let tool = "arrow";
+let tool = "move";
 let color = "#ff3b30";
-let sizeIdx = 1;
+let size = 6;
+const IMGS = new Map();
+let imgSeq = 0;
 let zoom = 1;
 let fit = true;
 let selected = -1;
@@ -189,10 +194,13 @@ const textW = o => {
 const textH = o => lines(o).length * o.size * 1.25;
 const norm = o => ({ x: Math.min(o.x, o.x + o.w), y: Math.min(o.y, o.y + o.h), w: Math.abs(o.w), h: Math.abs(o.h) });
 const headOf = o => o.size * 3.2 + 6;
+const strokePx = () => size * unit();
+const textPx = () => (10 + size * 4.4) * unit();
+const sizeOf = o => (o.type === "text" ? (o.size / unit() - 10) / 4.4 : o.size / unit());
 
 function bbox(o) {
   if (o.type === "text") return { x: o.x, y: o.y, w: textW(o), h: textH(o) };
-  if (o.type === "rect" || o.type === "blur") {
+  if (o.type === "rect" || o.type === "blur" || o.type === "img") {
     const b = norm(o);
     const p = o.type === "rect" ? o.size / 2 : 0;
     return { x: b.x - p, y: b.y - p, w: b.w + 2 * p, h: b.h + 2 * p };
@@ -259,6 +267,8 @@ function draw(c, o) {
     lines(o).forEach((l, i) => c.fillText(l, o.x, o.y + i * o.size * 1.25 + o.size * .1));
   } else if (o.type === "blur") {
     pixelate(c, c.canvas, norm(o));
+  } else if (o.type === "img" && IMGS.has(o.id)) {
+    c.drawImage(IMGS.get(o.id), o.x, o.y, o.w, o.h);
   }
   c.restore();
 }
@@ -298,6 +308,7 @@ function overlay() {
   if (!objs[selected]) selected = -1;
   selBox.hidden = selected < 0 || selected === hidden;
   if (!selBox.hidden) place(selBox, bbox(objs[selected]));
+  selBox.toggleAttribute("data-img", objs[selected]?.type === "img");
   cropBox.hidden = !crop;
   cropBox.toggleAttribute("data-fixed", !!ratio);
   if (crop) {
@@ -459,15 +470,11 @@ document.addEventListener("pointerdown", e => {
 }, true);
 addEventListener("resize", closePalette);
 const sizesEl = $(".hd-img-sizes");
-[t("Тонко"), t("Средне"), t("Толсто")].forEach((name, i) => {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "hd-img-size";
-  b.dataset.i = i;
-  b.title = name;
-  b.innerHTML = `<i style="--d:${4 + i * 4}px"></i>`;
-  sizesEl.append(b);
-});
+const rangeEl = $(".hd-img-range");
+const numEl = $(".hd-img-num");
+sizesEl.title = t("Толщина");
+rangeEl.setAttribute("aria-label", t("Толщина"));
+numEl.setAttribute("aria-label", t("Толщина"));
 const RATIOS = [[0, t("Свободно")], [-1, t("Исходные")], [1, "1:1"], [4 / 3, "4:3"], [3 / 2, "3:2"], [16 / 9, "16:9"], [9 / 16, "9:16"]];
 const ratiosEl = $(".hd-img-ratios");
 for (const [r, name] of RATIOS) {
@@ -482,7 +489,9 @@ for (const [r, name] of RATIOS) {
 function paintBar() {
   for (const b of document.querySelectorAll(".hd-img-tool")) b.setAttribute("aria-pressed", String(b.dataset.act === tool));
   colorBtn.style.setProperty("--c", color);
-  for (const b of sizesEl.children) b.setAttribute("aria-pressed", String(+b.dataset.i === sizeIdx));
+  rangeEl.value = Math.min(size, SIZE_MAX);
+  if (document.activeElement !== numEl) numEl.value = Math.round(size);
+  sizesEl.style.setProperty("--d", `${Math.round(clamp(3 + size * .6, 3, 18))}px`);
   for (const b of ratiosEl.children) b.setAttribute("aria-pressed", String(+b.dataset.r === ratio));
   $('[data-for="edit"]').hidden = !!crop;
   $('[data-for="crop"]').hidden = !crop;
@@ -506,15 +515,28 @@ function setTool(name) {
 
 function applyToSelected(fn) {
   const o = objs[selected];
-  if (o && o.type !== "blur") edit(() => fn(o));
+  if (o && o.type !== "blur" && o.type !== "img") edit(() => fn(o));
 }
-sizesEl.addEventListener("click", e => {
-  const b = e.target.closest("[data-i]");
-  if (!b) return;
-  sizeIdx = +b.dataset.i;
-  applyToSelected(o => (o.size = (o.type === "text" ? TEXT : STROKE)[sizeIdx] * unit()));
+// толщину можно задать точно: ползунок до 60 или число до 200
+const setSize = (n, live) => {
+  if (!Number.isFinite(n)) return;
+  size = clamp(Math.round(n), SIZE_MIN, 200);
+  const o = objs[selected];
+  if (o && o.type !== "blur" && o.type !== "img") {
+    if (!live || !drag) {
+      if (live) {
+        o.size = o.type === "text" ? textPx() : strokePx();
+        render();
+      } else edit(() => (o.size = o.type === "text" ? textPx() : strokePx()));
+    }
+  }
   paintBar();
-});
+};
+rangeEl.addEventListener("pointerdown", () => objs[selected] && objs[selected].type !== "img" && snapshot());
+rangeEl.addEventListener("input", () => setSize(+rangeEl.value, true));
+rangeEl.addEventListener("change", () => sync());
+numEl.addEventListener("change", () => setSize(+numEl.value, false));
+numEl.addEventListener("keydown", e => e.key === "Enter" && numEl.blur());
 ratiosEl.addEventListener("click", e => {
   const b = e.target.closest("[data-r]");
   if (!b || !crop) return;
@@ -576,6 +598,25 @@ function transform(kind) {
     }
     g.drawImage(base, 0, 0);
     base = c;
+    for (const o of objs) {
+      if (o.type !== "img" || !IMGS.has(o.id)) continue;
+      const src = IMGS.get(o.id);
+      const r = canvas(turn ? src.height : src.width, turn ? src.width : src.height);
+      const rg = r.getContext("2d");
+      if (kind === "rotR") {
+        rg.translate(src.height, 0);
+        rg.rotate(Math.PI / 2);
+      } else if (kind === "rotL") {
+        rg.translate(0, src.width);
+        rg.rotate(-Math.PI / 2);
+      } else {
+        rg.translate(src.width, 0);
+        rg.scale(-1, 1);
+      }
+      rg.drawImage(src, 0, 0);
+      o.id = "i" + ++imgSeq;
+      IMGS.set(o.id, r);
+    }
     objs.forEach(o => mapObj(o, f));
   });
   if (turn) {
@@ -702,8 +743,17 @@ stage.addEventListener("pointerdown", e => {
     return;
   }
   if (tool === "move") {
+    const cur = objs[selected];
+    if (cur?.type === "img") {
+      const b = norm(cur);
+      if (Math.abs(x - (b.x + b.w)) <= 12 / zoom && Math.abs(y - (b.y + b.h)) <= 12 / zoom) {
+        drag = { kind: "resize", i: selected, orig: JSON.stringify(cur), moved: false };
+        return;
+      }
+    }
     const i = hitTest(x, y);
     selected = i;
+    if (objs[i] && objs[i].type !== "blur" && objs[i].type !== "img") size = clamp(Math.round(sizeOf(objs[i])), SIZE_MIN, 200);
     drag = i >= 0
       ? { kind: "move", i, x, y, orig: JSON.stringify(objs[i]), moved: false }
       : { kind: "pan", sx: e.clientX, sy: e.clientY, l: stage.scrollLeft, t: stage.scrollTop };
@@ -717,10 +767,10 @@ stage.addEventListener("pointerdown", e => {
     startText(x, y, i);
     return;
   }
-  const size = STROKE[sizeIdx] * unit();
-  const o = tool === "pen" ? { type: "pen", pts: [[x, y]], color, size }
-    : tool === "arrow" ? { type: "arrow", x1: x, y1: y, x2: x, y2: y, color, size }
-    : { type: tool, x, y, w: 0, h: 0, color, size };
+  const px = strokePx();
+  const o = tool === "pen" ? { type: "pen", pts: [[x, y]], color, size: px }
+    : tool === "arrow" ? { type: "arrow", x1: x, y1: y, x2: x, y2: y, color, size: px }
+    : { type: tool, x, y, w: 0, h: 0, color, size: px };
   snapshot();
   objs.push(o);
   drag = { kind: "draw", o, x, y };
@@ -728,7 +778,17 @@ stage.addEventListener("pointerdown", e => {
 });
 
 stage.addEventListener("pointermove", e => {
-  if (!drag) return;
+  if (!drag) {
+    // над уголком вставленной картинки — курсор изменения размера
+    const o = tool === "move" && base ? objs[selected] : null;
+    let near = false;
+    if (o?.type === "img") {
+      const [x, y] = point(e);
+      near = Math.abs(x - (o.x + o.w)) <= 12 / zoom && Math.abs(y - (o.y + o.h)) <= 12 / zoom;
+    }
+    stage.style.cursor = near ? "nwse-resize" : "";
+    return;
+  }
   if (drag.kind === "pan") {
     stage.scrollLeft = drag.l - (e.clientX - drag.sx);
     stage.scrollTop = drag.t - (e.clientY - drag.sy);
@@ -738,6 +798,19 @@ stage.addEventListener("pointermove", e => {
   if (drag.kind === "crop") {
     cropMove(drag, x, y);
     overlay();
+    return;
+  }
+  if (drag.kind === "resize") {
+    if (!drag.moved) {
+      drag.moved = true;
+      snapshot();
+    }
+    const o = objs[drag.i];
+    const s = JSON.parse(drag.orig);
+    const k = s.h / s.w;
+    const w = Math.max(8 / zoom, x - s.x);
+    Object.assign(o, { w, h: w * k });
+    later();
     return;
   }
   if (drag.kind === "move") {
@@ -815,7 +888,7 @@ stage.addEventListener("wheel", e => {
 /* ------------------------------ текст ------------------------------ */
 
 function startText(x, y, i = -1) {
-  const o = i >= 0 ? objs[i] : { type: "text", x, y: y - TEXT[sizeIdx] * unit() * .6, text: "", color, size: TEXT[sizeIdx] * unit() };
+  const o = i >= 0 ? objs[i] : { type: "text", x, y: y - textPx() * .6, text: "", color, size: textPx() };
   const ta = document.createElement("textarea");
   ta.className = "hd-img-text";
   ta.spellcheck = false;
@@ -1063,6 +1136,20 @@ async function copy() {
   setTimeout(() => !busy && setState(""), 1600);
 }
 
+// печатается только картинка с правками, без панелей редактора и масштаба окна
+let printSheet = null;
+addEventListener("beforeprint", () => {
+  if (!base) return;
+  finishText(true);
+  printSheet = composite();
+  printSheet.className = "hd-img-print";
+  document.body.append(printSheet);
+});
+addEventListener("afterprint", () => {
+  printSheet?.remove();
+  printSheet = null;
+});
+
 async function reload() {
   const r = await api("read");
   if (r?.ok) {
@@ -1176,17 +1263,69 @@ document.addEventListener("keydown", e => {
   }
 }, true);
 
+// картинка поверх открытой: по центру, не больше двух третей кадра, двигается и тянется за уголок
+async function insertImage(blob) {
+  if (!base) return false;
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  img.src = url;
+  try {
+    await img.decode();
+  } catch {
+    URL.revokeObjectURL(url);
+    setState(t("Не удалось открыть картинку"), "error");
+    return false;
+  }
+  const c = canvas(img.naturalWidth || 1, img.naturalHeight || 1);
+  c.getContext("2d").drawImage(img, 0, 0);
+  URL.revokeObjectURL(url);
+  finishText(true);
+  const k = Math.min(1, base.width * .66 / c.width, base.height * .66 / c.height);
+  const w = c.width * k;
+  const h = c.height * k;
+  const id = "i" + ++imgSeq;
+  IMGS.set(id, c);
+  edit(() => objs.push({ type: "img", id, x: (base.width - w) / 2, y: (base.height - h) / 2, w, h }));
+  tool = "move";
+  selected = objs.length - 1;
+  paintBar();
+  overlay();
+  return true;
+}
+const picker = document.createElement("input");
+picker.type = "file";
+picker.accept = "image/*";
+picker.hidden = true;
+picker.className = "hd-img-picker";
+document.body.append(picker);
+picker.addEventListener("change", () => {
+  const f = picker.files?.[0];
+  if (f) insertImage(f);
+  picker.value = "";
+});
+acts.insert = () => base && picker.click();
+
 document.addEventListener("paste", e => {
   if (textEdit || e.target.closest?.("input, textarea")) return;
   const f = [...(e.clipboardData?.files || [])].find(x => x.type.startsWith("image/"));
   if (!f) return;
   e.preventDefault();
-  const go = () => {
-    history.replaceState(null, "", location.pathname);
-    load(f, { name: t("Картинка") + ".png", folder: "", path: "", mtime: 0 });
-  };
-  if (dirty()) ask(t("Заменить картинку той, что в буфере обмена? Несохранённые правки пропадут."), t("Заменить"), go, t("Отмена"), () => {});
-  else go();
+  if (base) {
+    insertImage(f);
+    return;
+  }
+  history.replaceState(null, "", location.pathname);
+  load(f, { name: t("Картинка") + ".png", folder: "", path: "", mtime: 0 });
+});
+stage.addEventListener("dragover", e => {
+  if ([...(e.dataTransfer?.items || [])].some(x => x.kind === "file")) e.preventDefault();
+});
+stage.addEventListener("drop", e => {
+  const f = [...(e.dataTransfer?.files || [])].find(x => x.type.startsWith("image/"));
+  if (!f) return;
+  e.preventDefault();
+  if (base) insertImage(f);
+  else load(f, { name: f.name, folder: "", path: "", mtime: 0 });
 });
 
 addEventListener("beforeunload", e => {
